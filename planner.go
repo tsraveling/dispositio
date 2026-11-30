@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -527,29 +528,51 @@ func (m plannerViewModel) plannerView() string {
 			// ✓ done, ⬤ current, ◯ pending, ⚠ overdue
 			overdue := useTimeline && isCurrent && w >= it.duration
 			symbol := "◯"
-			if !it.finished.IsZero() {
+			if it.isFinished() {
 				symbol = "✓"
 				rightStyle = rightStyle.Italic(true)
 			} else if isCurrent {
 				symbol = "⬤"
 			}
 
+			// Top row of the miletone section = (w == 0)
 			if w == 0 {
 				if m.mode == editingTitle && i == m.itemIndex() {
+					// If editing, render the title edit view
 					rightSide = rightStyle.Render("-") + m.input.View()
 				} else if m.mode == confirmingDeletion && i == m.itemIndex() {
+					// If deleting, render the delete prompt
 					rightSide = rightStyle.Render(symbol+"  ") + deleteStyle.Render("Delete? y/n")
 				} else if m.detail != nil && &m.prj.items[i] == m.detail.item {
-					// open in detail: long arrow instead of the title
+					// If open in detail view: long arrow pointing at the detail panel instead of the title
 					arrowLen := max(2, panelWidth-len(leftSide)-3)
 					arrow := strings.Repeat("-", arrowLen-1) + ">"
 					rightSide = rightStyle.Render(symbol + "  " + arrow)
 				} else {
+
+					// @region planner:row
+
+					// Render the date string if one exists (aka if this item is done or predicted)
 					dateStr := ""
 					if ds := it.dateString(); ds != "" {
 						dateStr = " " + dimStyle.Render(ds)
 					}
-					rightSide = rightStyle.Render(symbol+"  "+it.title) + dateStr
+
+					// Count subtasks
+					subtaskStr := ""
+					ts := it.getTaskStatus()
+					if ts.total > 0 {
+						if it.isFinished() {
+							subtaskStr = " " + dimStyle.Render("["+strconv.Itoa(ts.total)+"]")
+						} else if isCurrent {
+							subtaskStr = " " + taskStatusStyle.Render("["+strconv.Itoa(ts.remaining)+"/"+strconv.Itoa(ts.total)+"]")
+						} else {
+							subtaskStr = " " + taskStatusStyle.Render("["+strconv.Itoa(ts.total)+"]")
+						}
+					}
+
+					// Add the title
+					rightSide = rightStyle.Render(symbol+"  "+it.title) + subtaskStr + dateStr
 				}
 			} else if overdue {
 				rightSide = rightStyle.Render("⚠")

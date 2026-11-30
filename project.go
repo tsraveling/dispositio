@@ -63,6 +63,25 @@ func (i *milestone) dateString() string {
 	return fmt.Sprintf("(%d.%d)", int(i.finished.Month()), i.finished.Day())
 }
 
+func (i *milestone) isFinished() bool {
+	return !i.finished.IsZero()
+}
+
+type taskStatus struct {
+	total     int
+	remaining int
+}
+
+func (i *milestone) getTaskStatus() taskStatus {
+	remaining := 0
+	for _, t := range i.tasks {
+		if !t.completed {
+			remaining += 1
+		}
+	}
+	return taskStatus{total: len(i.tasks), remaining: remaining}
+}
+
 // @region data:timeline -- WEEK MATH (start dates, actual weeks, current)
 
 // weeks from itemStart to the item's end (finished date, or now if

@@ -28,9 +28,11 @@ var (
 	warningColor   = lipgloss.Color("#ccaa22") // yellow
 	logColor       = lipgloss.Color("#888888") // medium gray
 	doneColor      = lipgloss.Color("118")     // green
+	coolGreenColor = lipgloss.Color("#29a595") // cool blue-green
 
 	doneStyle        = lipgloss.NewStyle().Foreground(doneColor).Italic(true)
 	dimStyle         = lipgloss.NewStyle().Foreground(dimColor)
+	taskStatusStyle  = lipgloss.NewStyle().Foreground(coolGreenColor)
 	warningStyle     = lipgloss.NewStyle().Foreground(warningColor)
 	fadeStyle        = lipgloss.NewStyle().Foreground(fadeColor)
 	primaryStyle     = lipgloss.NewStyle().Foreground(primaryColor)
