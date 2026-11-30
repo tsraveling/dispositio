@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v0.3.2 - 2026-11-30
+#### Bug Fixes
+- switched to done/total rather than remaining/total - (2d02028) - Tim Raveling
+
+- - -
+
 ## v0.3.1 - 2026-11-30
 #### Bug Fixes
 - added task total to summary screen - (47aafb0) - Tim Raveling
