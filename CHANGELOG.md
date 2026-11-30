@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## v0.3.1 - 2026-11-30
+#### Bug Fixes
+- added task total to summary screen - (47aafb0) - Tim Raveling
+
+- - -
+
 ## v0.3.0 - 2026-09-10
 #### Features
 - added no-timeline mode (#7) - (cf44ae3) - Tim Raveling
