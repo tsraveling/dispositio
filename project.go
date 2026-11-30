@@ -68,18 +68,18 @@ func (i *milestone) isFinished() bool {
 }
 
 type taskStatus struct {
-	total     int
-	remaining int
+	total int
+	done  int
 }
 
 func (i *milestone) getTaskStatus() taskStatus {
-	remaining := 0
+	done := 0
 	for _, t := range i.tasks {
-		if !t.completed {
-			remaining += 1
+		if t.completed {
+			done += 1
 		}
 	}
-	return taskStatus{total: len(i.tasks), remaining: remaining}
+	return taskStatus{total: len(i.tasks), done: done}
 }
 
 // @region data:timeline -- WEEK MATH (start dates, actual weeks, current)

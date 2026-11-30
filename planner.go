@@ -565,7 +565,7 @@ func (m plannerViewModel) plannerView() string {
 						if it.isFinished() {
 							subtaskStr = " " + dimStyle.Render("["+strconv.Itoa(ts.total)+"]")
 						} else if isCurrent {
-							subtaskStr = " " + taskStatusStyle.Render("["+strconv.Itoa(ts.remaining)+"/"+strconv.Itoa(ts.total)+"]")
+							subtaskStr = " " + taskStatusStyle.Render("["+strconv.Itoa(ts.done)+"/"+strconv.Itoa(ts.total)+"]")
 						} else {
 							subtaskStr = " " + taskStatusStyle.Render("["+strconv.Itoa(ts.total)+"]")
 						}
