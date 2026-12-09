@@ -2,18 +2,27 @@ package main
 
 import "time"
 
-// @region data:dates -- WEEKDAY COUNTING HELPERS
+// @region data:dates -- WEEK BOUNDARIES
 
-// counts weekdays (Mon–Fri) in the inclusive range [from, to];
-// 0 if to is before from.
-func weekdaysBetween(from, to time.Time) int {
-	n := 0
-	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
-		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
-			n++
-		}
+// the Monday of t's week, anchored to UTC midnight. Times reach us from two
+// sources: now(), which is local, and dates parsed out of the file, which are
+// UTC. Reducing both to a calendar date first means a task stamped Monday
+// lands in Monday's week whatever the offset between them.
+func weekStart(t time.Time) time.Time {
+	y, m, d := t.Date()
+	civil := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	off := (int(civil.Weekday()) - int(time.Monday) + 7) % 7
+	return civil.AddDate(0, 0, -off)
+}
+
+// whole days from a to b, negative when b precedes a. Rounds to the nearest
+// day so the hour a DST shift adds or removes does not change the count.
+func daysBetween(a, b time.Time) int {
+	h := b.Sub(a).Hours()
+	if h < 0 {
+		return -int((-h + 12) / 24)
 	}
-	return n
+	return int((h + 12) / 24)
 }
 
 // clock indirection so date-dependent logic is testable

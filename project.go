@@ -12,15 +12,17 @@ import (
 // @region data:model -- MILESTONE/TASK/PROJECT TYPES
 
 type subtask struct {
-	title     string
-	completed bool
+	title       string
+	completed   bool
+	completedOn time.Time // zero unless completed
 }
 
 type task struct {
-	title     string
-	completed bool
-	subtasks  []subtask
-	open      bool // ui only
+	title       string
+	completed   bool
+	completedOn time.Time // zero unless completed
+	subtasks    []subtask
+	open        bool // ui only
 }
 
 // a task with no subtasks is trivially done.
@@ -196,6 +198,40 @@ func writeDate(t time.Time) string {
 	return t.Format(dateFormat)
 }
 
+// @region data:stamp -- TASK COMPLETION STAMPS
+
+const completionDateFormat = "01.02.06"
+
+// Matches the ` [mm.dd.yy]` stamp at the end of a task line.
+var completionDateRe = regexp.MustCompile(`\s*\[(\d{2}\.\d{2}\.\d{2})\]$`)
+
+// splits a trailing completion stamp off a title. Returns the title unchanged
+// and a zero time when there is no stamp.
+func splitCompletionDate(s string) (string, time.Time) {
+	m := completionDateRe.FindStringSubmatch(s)
+	if m == nil {
+		return s, time.Time{}
+	}
+	t, err := time.Parse(completionDateFormat, m[1])
+	if err != nil {
+		return s, time.Time{}
+	}
+	return strings.TrimRight(s[:len(s)-len(m[0])], " \t"), t
+}
+
+func formatCompletionDate(t time.Time) string {
+	return " [" + t.Format(completionDateFormat) + "]"
+}
+
+// the title as it is written to the file: stamped when the item is complete
+// and carries a date.
+func stampedTitle(title string, completed bool, on time.Time) string {
+	if completed && !on.IsZero() {
+		return title + formatCompletionDate(on)
+	}
+	return title
+}
+
 // @region data:parse -- MARKDOWN PARSE (load)
 
 // extracts key-value pairs from a fenced code block.
@@ -312,7 +348,11 @@ func parseItems(lines []string) []milestone {
 			if completed {
 				title = strings.TrimPrefix(line, "- [x] ")
 			}
-			t := task{title: title, completed: completed}
+			var doneOn time.Time
+			if completed {
+				title, doneOn = splitCompletionDate(title)
+			}
+			t := task{title: title, completed: completed, completedOn: doneOn}
 			// Consume indented checklist lines as subtasks
 			for i+1 < len(lines) {
 				next := lines[i+1]
@@ -324,7 +364,11 @@ func parseItems(lines []string) []milestone {
 					if subCompleted {
 						subTitle = strings.TrimPrefix(trimmed, "- [x] ")
 					}
-					t.subtasks = append(t.subtasks, subtask{title: subTitle, completed: subCompleted})
+					var subDoneOn time.Time
+					if subCompleted {
+						subTitle, subDoneOn = splitCompletionDate(subTitle)
+					}
+					t.subtasks = append(t.subtasks, subtask{title: subTitle, completed: subCompleted, completedOn: subDoneOn})
 					i++
 				} else {
 					break
@@ -409,13 +453,13 @@ func renderProject(p project) string {
 				if t.completed {
 					checkbox = "- [x] "
 				}
-				b.WriteString(checkbox + t.title + "\n")
+				b.WriteString(checkbox + stampedTitle(t.title, t.completed, t.completedOn) + "\n")
 				for _, st := range t.subtasks {
 					subbox := "- [ ] "
 					if st.completed {
 						subbox = "- [x] "
 					}
-					b.WriteString("  " + subbox + st.title + "\n")
+					b.WriteString("  " + subbox + stampedTitle(st.title, st.completed, st.completedOn) + "\n")
 				}
 			}
 		}

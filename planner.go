@@ -85,10 +85,22 @@ func (m *plannerViewModel) detailPanelWidth() int {
 	return cfg.ww
 }
 
+// the timeline slot and project-wide pace for the milestone at idx.
+func (m *plannerViewModel) detailContextFor(idx int) detailContext {
+	v, ok := m.prj.velocity()
+	return detailContext{
+		itemStart:  m.prj.itemStartDate(idx),
+		isCurrent:  m.prj.isCurrent(idx),
+		timeline:   m.prj.timeline,
+		velocity:   v,
+		velocityOK: ok,
+	}
+}
+
 func (m *plannerViewModel) gotoDetail() {
 	if !m.onMeta() {
 		idx := m.itemIndex()
-		dvm := makeDetailViewModel(&m.prj.items[idx], m.detailPanelWidth(), m.prj.itemStartDate(idx), m.prj.isCurrent(idx), m.prj.timeline)
+		dvm := makeDetailViewModel(&m.prj.items[idx], m.detailPanelWidth(), m.detailContextFor(idx))
 		m.detail = &dvm
 	}
 }
@@ -621,15 +633,13 @@ func (m plannerViewModel) View() string {
 			detailCol = m.detail.View(detailWidth, cfg.wh)
 		} else {
 			var it *milestone
-			var itemStart time.Time
-			var isCurrent bool
+			ctx := detailContext{timeline: m.prj.timeline}
 			if !m.onMeta() {
 				idx := m.itemIndex()
 				it = &m.prj.items[idx]
-				itemStart = m.prj.itemStartDate(idx)
-				isCurrent = m.prj.isCurrent(idx)
+				ctx = m.detailContextFor(idx)
 			}
-			detailCol = detailViewInactive(it, detailWidth, cfg.wh, itemStart, isCurrent, m.prj.timeline)
+			detailCol = detailViewInactive(it, detailWidth, cfg.wh, ctx)
 		}
 
 		combined := lipgloss.JoinHorizontal(lipgloss.Top, plannerCol, detailCol)

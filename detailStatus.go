@@ -1,0 +1,120 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// @region detail:status -- MILESTONE STATUS LINE
+
+var textStyle = lipgloss.NewStyle().Foreground(textColor)
+
+// rounds a/b up, treating a non-positive b as 1.
+func ceilDiv(a, b int) int {
+	if b < 1 {
+		b = 1
+	}
+	if a < 0 {
+		a = 0
+	}
+	return (a + b - 1) / b
+}
+
+// lays three segments across width: left flush, centre centred, right flush.
+// Falls back to a four-space join when they will not fit with a gap between
+// them, letting the panel wrap the result. An empty centre gives two columns.
+func threeColumn(left, center, right string, width int) string {
+	wl, wc, wr := lipgloss.Width(left), lipgloss.Width(center), lipgloss.Width(right)
+
+	var present []string
+	for _, s := range []string{left, center, right} {
+		if s != "" {
+			present = append(present, s)
+		}
+	}
+	fallback := strings.Join(present, "    ")
+
+	if center == "" {
+		if gap := width - wl - wr; gap >= 1 && left != "" && right != "" {
+			return left + strings.Repeat(" ", gap) + right
+		}
+		return fallback
+	}
+
+	start := (width - wc) / 2
+	if start < wl+1 || start+wc > width-wr-1 {
+		return fallback
+	}
+	return left + strings.Repeat(" ", start-wl) + center + strings.Repeat(" ", width-wr-start-wc) + right
+}
+
+// colour for the {c}/{d} pace numerals: green once the week's quota is met,
+// then progressively louder as the week runs out without it.
+func paceStyle(done, needed int) lipgloss.Style {
+	if done >= needed {
+		return lipgloss.NewStyle().Foreground(doneColor)
+	}
+	switch now().Weekday() {
+	case time.Wednesday, time.Thursday:
+		return warningStyle
+	case time.Friday, time.Saturday, time.Sunday:
+		return lipgloss.NewStyle().Foreground(errorColor)
+	}
+	if done == 0 {
+		return dimStyle
+	}
+	return textStyle
+}
+
+func velocitySegment(ctx detailContext) string {
+	if !ctx.velocityOK {
+		return dimStyle.Render("Velocity: ") + dimStyle.Render("?")
+	}
+	return dimStyle.Render("Velocity: ") + textStyle.Render(fmt.Sprintf("%.1f/wk", ctx.velocity))
+}
+
+// weeks elapsed since the milestone began, counting its first week as 1.
+func weeksInto(itemStart time.Time) int {
+	return daysBetween(weekStart(itemStart), weekStart(now()))/7 + 1
+}
+
+// the pacing line under the progress bar. Three shapes: a milestone under way,
+// one still ahead, and no-timeline mode where only counts are meaningful.
+func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
+	vel := velocitySegment(ctx)
+	doneThisWeek := item.tasksCompletedInWeek(now())
+
+	if ctx.timeline != timelineWeeks {
+		c := textStyle
+		if doneThisWeek == 0 {
+			c = dimStyle
+		}
+		left := dimStyle.Render("Tasks done: ") + c.Render(strconv.Itoa(doneThisWeek))
+		return threeColumn(left, "", vel, width)
+	}
+
+	// Still ahead: no week to be in, so show what the plan will demand.
+	if ctx.itemStart.After(now()) {
+		left := dimStyle.Render(fmt.Sprintf("%d weeks", item.duration))
+		center := dimStyle.Render(fmt.Sprintf("~%d/week", ceilDiv(len(item.tasks), item.duration)))
+		return threeColumn(left, center, vel, width)
+	}
+
+	week := weeksInto(ctx.itemStart)
+	weekText := fmt.Sprintf("Week %d/%d", week, item.duration)
+	left := dimStyle.Render(weekText)
+	if week > item.duration {
+		left = lipgloss.NewStyle().Foreground(errorColor).Render(weekText)
+	}
+
+	status := item.getTaskStatus()
+	needed := ceilDiv(status.total-status.done, max(1, item.duration-week+1))
+	pace := fmt.Sprintf("%d/%d", doneThisWeek, needed)
+	center := dimStyle.Render("Tasks done: ") + paceStyle(doneThisWeek, needed).Render(pace)
+
+	return threeColumn(left, center, vel, width)
+}

@@ -7,13 +7,17 @@ import (
 
 func bodyFor(t *testing.T, it *milestone, active bool, mode timelineMode) string {
 	t.Helper()
-	start := mustDate(t, "Jun 1 2026")
+	// velocity is project-wide, so measure it over a project holding just this
+	// milestone
+	prj := project{items: []milestone{*it}, timeline: mode}
+	v, ok := prj.velocity()
+	ctx := detailContext{itemStart: mustDate(t, "Jun 1 2026"), isCurrent: true, timeline: mode, velocity: v, velocityOK: ok}
 	var dv *detailViewModel
 	if active {
-		d := makeDetailViewModel(it, 80, start, true, mode)
+		d := makeDetailViewModel(it, 80, ctx)
 		dv = &d
 	}
-	return plain(getBody(it, dv, 80, 40, start, true, mode))
+	return plain(getBody(it, dv, 80, 40, ctx))
 }
 
 // None mode drops every date-derived line for an unfinished item
@@ -23,12 +27,12 @@ func TestDetailBodyTimelineNoneUnfinished(t *testing.T) {
 	it.duration = 2
 
 	out := bodyFor(t, it, true, timelineNone)
-	for _, bad := range []string{"Due:", "Actual", "past", "weekdays per", "tasks per"} {
+	for _, bad := range []string{"Due:", "Actual", "past", "Week ", "weekdays per", "tasks per"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("None mode body contains %q:\n%s", bad, out)
 		}
 	}
-	for _, want := range []string{"Estimated: 2w", "hit c to mark", "2 tasks remaining"} {
+	for _, want := range []string{"Estimated: 2w", "hit c to mark", "Tasks done: 0", "Velocity:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("None mode body missing %q:\n%s", want, out)
 		}
@@ -42,21 +46,38 @@ func TestDetailBodyTimelineNoneUnfinished(t *testing.T) {
 
 	// weeks mode on the same item still shows dates
 	weeks := bodyFor(t, it, true, timelineWeeks)
-	for _, want := range []string{"Due:", "Actual", "per"} {
+	for _, want := range []string{"Due:", "Actual", "Week ", "Tasks done:"} {
 		if !strings.Contains(weeks, want) {
 			t.Errorf("weeks mode body missing %q:\n%s", want, weeks)
 		}
 	}
 }
 
-func TestDetailBodyTimelineNoneSingularRemaining(t *testing.T) {
-	it := &milestone{title: "M", duration: 1, tasks: []task{{title: "a", completed: true}, {title: "b"}}}
-	if out := bodyFor(t, it, true, timelineNone); !strings.Contains(out, "1 task remaining") {
-		t.Errorf("singular form missing:\n%s", out)
+// None mode drops the per-week quota: a bare count of this week's work, and
+// velocity, are all that stay meaningful without a timeline.
+func TestDetailBodyTimelineNoneStatusLine(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 3 2026"))()
+	it := &milestone{title: "M", duration: 1, tasks: []task{
+		{title: "a", completed: true, completedOn: mustDate(t, "Jun 2 2026")},
+		{title: "b"},
+	}}
+
+	out := bodyFor(t, it, true, timelineNone)
+	if !strings.Contains(out, "Tasks done: 1") {
+		t.Errorf("count of this week missing:\n%s", out)
 	}
+	if strings.Contains(out, "Tasks done: 1/") {
+		t.Errorf("None mode must not show a quota:\n%s", out)
+	}
+	if !strings.Contains(out, "Velocity: 1.0/wk") {
+		t.Errorf("velocity missing:\n%s", out)
+	}
+
+	// still shown once everything is done
 	it.tasks[1].completed = true
-	if out := bodyFor(t, it, true, timelineNone); !strings.Contains(out, "All subtasks complete!") {
-		t.Errorf("complete message missing:\n%s", out)
+	it.tasks[1].completedOn = mustDate(t, "Jun 3 2026")
+	if out := bodyFor(t, it, true, timelineNone); !strings.Contains(out, "Tasks done: 2") {
+		t.Errorf("count missing when all tasks are done:\n%s", out)
 	}
 }
 

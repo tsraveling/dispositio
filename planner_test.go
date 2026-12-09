@@ -166,7 +166,7 @@ func TestGotoDetail(t *testing.T) {
 		if m.detail.item.title != "second" {
 			t.Errorf("detail item = %q, want %q", m.detail.item.title, "second")
 		}
-		if !m.detail.isCurrent {
+		if !m.detail.ctx.isCurrent {
 			t.Error("second item should be current: the first is finished")
 		}
 	})

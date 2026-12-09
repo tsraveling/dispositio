@@ -36,11 +36,20 @@ var (
 	completionNo  = []string{"Nah.", "Maybe not.", "Not today, Satan."}
 )
 
+// everything the detail body needs about the milestone's place in the
+// project: its slot on the timeline and the project-wide pace it is measured
+// against.
+type detailContext struct {
+	itemStart  time.Time
+	isCurrent  bool
+	timeline   timelineMode
+	velocity   float64
+	velocityOK bool // false when the project holds no completion stamps
+}
+
 type detailViewModel struct {
 	item             *milestone
-	itemStart        time.Time
-	isCurrent        bool
-	timeline         timelineMode
+	ctx              detailContext
 	taskCursor       int // index into item.tasks
 	subCursor        int // index into the task's subtasks, or -1 when on the task itself
 	mode             detailMode
@@ -54,7 +63,7 @@ type detailViewModel struct {
 	completionNoIdx  int
 }
 
-func makeDetailViewModel(it *milestone, panelWidth int, itemStart time.Time, isCurrent bool, timeline timelineMode) detailViewModel {
+func makeDetailViewModel(it *milestone, panelWidth int, ctx detailContext) detailViewModel {
 	ta := textarea.New()
 	ta.SetHeight(5)
 	ta.ShowLineNumbers = true
@@ -67,7 +76,7 @@ func makeDetailViewModel(it *milestone, panelWidth int, itemStart time.Time, isC
 	ti.Placeholder = "Task title..."
 	ti.CharLimit = 0
 
-	d := detailViewModel{item: it, itemStart: itemStart, isCurrent: isCurrent, timeline: timeline, taskCursor: 0, subCursor: -1, textarea: ta, input: ti, panelWidth: panelWidth}
+	d := detailViewModel{item: it, ctx: ctx, taskCursor: 0, subCursor: -1, textarea: ta, input: ti, panelWidth: panelWidth}
 	d.cursorToFirstUnchecked()
 	return d
 }
@@ -203,6 +212,14 @@ func (d *detailViewModel) startEditingNew() {
 	d.input.Focus()
 }
 
+// today's date when an item has just been checked, zero when unchecked.
+func stampFor(completed bool) time.Time {
+	if completed {
+		return now()
+	}
+	return time.Time{}
+}
+
 func (d *detailViewModel) applyConfirm() tea.Cmd {
 	switch d.confirm.kind {
 	case confirmDeleteItem:
@@ -218,7 +235,11 @@ func (d *detailViewModel) applyConfirm() tea.Cmd {
 	case confirmCompleteSubtasks:
 		t := &d.item.tasks[d.taskCursor]
 		t.completed = true
+		t.completedOn = now()
 		for i := range t.subtasks {
+			if !t.subtasks[i].completed {
+				t.subtasks[i].completedOn = now()
+			}
 			t.subtasks[i].completed = true
 		}
 		return func() tea.Msg { return detailSaveMsg{} }
@@ -362,7 +383,7 @@ func (d detailViewModel) Update(msg tea.Msg) (detailViewModel, tea.Cmd) {
 					t := &d.item.tasks[ti]
 					st := t.subtasks[si]
 					t.subtasks = append(t.subtasks[:si], t.subtasks[si+1:]...)
-					newTask := task{title: st.title, completed: st.completed}
+					newTask := task{title: st.title, completed: st.completed, completedOn: st.completedOn}
 					at := ti + 1
 					d.item.tasks = append(d.item.tasks, task{})
 					copy(d.item.tasks[at+1:], d.item.tasks[at:])
@@ -381,7 +402,7 @@ func (d detailViewModel) Update(msg tea.Msg) (detailViewModel, tea.Cmd) {
 					cur := d.item.tasks[ti]
 					above := &d.item.tasks[ti-1]
 					above.open = true
-					above.subtasks = append(above.subtasks, subtask{title: cur.title, completed: cur.completed})
+					above.subtasks = append(above.subtasks, subtask{title: cur.title, completed: cur.completed, completedOn: cur.completedOn})
 					d.item.tasks = append(d.item.tasks[:ti], d.item.tasks[ti+1:]...)
 					d.taskCursor = ti - 1
 					d.subCursor = len(d.item.tasks[ti-1].subtasks) - 1
@@ -394,6 +415,7 @@ func (d detailViewModel) Update(msg tea.Msg) (detailViewModel, tea.Cmd) {
 				if !d.onTask() {
 					st := &d.item.tasks[d.taskCursor].subtasks[d.subCursor]
 					st.completed = !st.completed
+					st.completedOn = stampFor(st.completed)
 					return d, func() tea.Msg { return detailSaveMsg{} }
 				}
 				t := &d.item.tasks[d.taskCursor]
@@ -405,6 +427,7 @@ func (d detailViewModel) Update(msg tea.Msg) (detailViewModel, tea.Cmd) {
 					return d, nil
 				}
 				t.completed = !t.completed
+				t.completedOn = stampFor(t.completed)
 				return d, func() tea.Msg { return detailSaveMsg{} }
 			case "e":
 				if len(d.item.tasks) > 0 {
@@ -499,10 +522,10 @@ func renderProgressBar(width int, ratio float64, active bool) string {
 	return progress.New(opts...).ViewAs(ratio)
 }
 
-func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart time.Time, isCurrent bool, timeline timelineMode) string {
+func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detailContext) string {
 	title := titleStyle.Render(item.title)
 	active := dv != nil
-	useTimeline := timeline == timelineWeeks
+	useTimeline := ctx.timeline == timelineWeeks
 
 	var desc string
 	if active && dv.mode == detailEditingDesc {
@@ -552,6 +575,19 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 		}
 	}
 
+	// The stamp hangs off the end of a row's title, but never when that row has
+	// been replaced by the edit field or a confirm prompt.
+	stamp := func(on time.Time, ti, si int) string {
+		if on.IsZero() {
+			return ""
+		}
+		if active && dv.taskCursor == ti && dv.subCursor == si &&
+			(dv.mode == detailEditingTask || dv.mode == detailConfirming) {
+			return ""
+		}
+		return dimStyle.Render(formatCompletionDate(on))
+	}
+
 	// Build the task list as discrete logical lines so the body can be
 	// windowed around the cursor (see assembly + clipping below). cursorTaskLine
 	// is the index, within taskLines, of the currently selected row.
@@ -579,6 +615,7 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 			}
 
 			line.WriteString(titleCell(t.title, t.completed, taskSelected, ti, -1))
+			line.WriteString(stamp(t.completedOn, ti, -1))
 			if taskSelected {
 				cursorTaskLine = len(taskLines)
 			}
@@ -592,6 +629,7 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 					sl.WriteString("  ")
 					sl.WriteString(checkbox(st.completed, subSelected))
 					sl.WriteString(titleCell(st.title, st.completed, subSelected, ti, si))
+					sl.WriteString(stamp(st.completedOn, ti, si))
 					if subSelected {
 						cursorTaskLine = len(taskLines)
 					}
@@ -618,14 +656,14 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 			itemStatus += "\n\n" + dimStyle.Render("~ hit c to mark this item complete. ~")
 		}
 	} else if item.finished.IsZero() {
-		endDate := itemStart.AddDate(0, 0, item.duration*7-1)
+		endDate := ctx.itemStart.AddDate(0, 0, item.duration*7-1)
 		daysUntil := int(endDate.Sub(now()).Hours() / 24)
 		endStyle := dimStyle
 		if endDate.Before(now()) {
 			endStyle = warningStyle
 		}
 		itemStatus = endStyle.Render("Due: " + fmtFullDate(endDate))
-		if isCurrent {
+		if ctx.isCurrent {
 			dU := fmt.Sprintf("%dd", daysUntil)
 			if daysUntil == 0 {
 				dU = "Today"
@@ -633,7 +671,7 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 				dU = fmt.Sprintf("%d past", -daysUntil)
 			}
 			itemStatus += dimStyle.Render(fmt.Sprintf(" (%s)", dU))
-			aw := item.actualWeeks(itemStart)
+			aw := item.actualWeeks(ctx.itemStart)
 			if aw > item.duration {
 				overdueStyle := lipgloss.NewStyle().Foreground(errorColor)
 				itemStatus += "\n" + dimStyle.Render(fmt.Sprintf("Estimated: %dw", item.duration))
@@ -649,7 +687,7 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 		estimated := fmt.Sprintf("Estimated: %dw", item.duration)
 		itemStatus += "\n" + dimStyle.Render(estimated)
 		if useTimeline {
-			aw := item.actualWeeks(itemStart)
+			aw := item.actualWeeks(ctx.itemStart)
 			var actual string
 			if aw < 1 {
 				actual = "Actual: <1w"
@@ -673,36 +711,8 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 				done++
 			}
 		}
-		incomplete := len(item.tasks) - done
 		bar := renderProgressBar(max(10, width-6), float64(done)/float64(len(item.tasks)), active)
-
-		// The rate/status line under the bar is only meaningful for the active
-		// (current) milestone.
-		var rate string
-		if incomplete == 0 {
-			rate = "All subtasks complete!"
-		} else if !useTimeline {
-			rate = fmt.Sprintf("%d tasks remaining", incomplete)
-			if incomplete == 1 {
-				rate = "1 task remaining"
-			}
-		} else {
-			endDate := itemStart.AddDate(0, 0, item.duration*7-1)
-			weekdaysLeft := weekdaysBetween(now(), endDate)
-			if weekdaysLeft < 1 {
-				weekdaysLeft = 1
-			}
-			perDay := float64(incomplete) / float64(weekdaysLeft)
-			if perDay < 1 {
-				rate = fmt.Sprintf("%.1f weekdays per task", 1/perDay)
-			} else {
-				rate = fmt.Sprintf("%.1f tasks per weekday", perDay)
-			}
-			if isCurrent {
-				rate += " remaining"
-			}
-		}
-		progressBlock = bar + "\n" + dimStyle.Render(rate)
+		progressBlock = bar + "\n" + milestoneStatusLine(item, ctx, max(10, width-6))
 	}
 
 	// Assemble the body as a flat list of logical lines, tracking which line
@@ -764,14 +774,14 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, itemStart 
 }
 
 func (d *detailViewModel) View(w, h int) string {
-	body := getBody(d.item, d, w, h, d.itemStart, d.isCurrent, d.timeline)
+	body := getBody(d.item, d, w, h, d.ctx)
 	return detailStyle(w, h, true).Render(body)
 }
 
-func detailViewInactive(it *milestone, w, h int, itemStart time.Time, isCurrent bool, timeline timelineMode) string {
+func detailViewInactive(it *milestone, w, h int, ctx detailContext) string {
 	if it == nil {
 		return ""
 	}
-	body := getBody(it, nil, w, h, itemStart, isCurrent, timeline)
+	body := getBody(it, nil, w, h, ctx)
 	return detailStyle(w, h, false).Render(body)
 }

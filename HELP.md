@@ -51,7 +51,7 @@ If you hit enter or `right/l` to go into "detail mode" (signified by the purple 
 Notice:
 
 - The progress bar fills out as you accomplish tasks. In theory, once it is full, you can complete the milestone (see next section).
-- There is a "tasks per weekday" readout below the progress bar. Because this milestone is overdue, it just says "do all of the tasks in a day" to get finished. But in a normal milestone, you will be able to see how many workdays each task should take on average (or tasks per workday if the ratio goes the other way) in order to meet your goals. In non-timeline mode, this simply shows a "tasks remaining" counter.
+- PLACEHOLDER
 
 ## Completing a Milestone
 
