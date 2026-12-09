@@ -77,6 +77,15 @@ func velocitySegment(ctx detailContext) string {
 	return dimStyle.Render("Velocity: ") + textStyle.Render(fmt.Sprintf("%.1f/wk", ctx.velocity))
 }
 
+// top-level tasks this week has to close for the milestone to land on time.
+// It is measured from what was open when the week began, not from what is open
+// now: counting tasks still open would lower the target with every task closed,
+// and the pair would read as met before the week's work actually was.
+func weeklyQuota(item *milestone, week, doneThisWeek int) int {
+	status := item.getTaskStatus()
+	return ceilDiv(status.total-status.done+doneThisWeek, max(1, item.duration-week+1))
+}
+
 // weeks elapsed since the milestone began, counting its first week as 1.
 func weeksInto(itemStart time.Time) int {
 	return daysBetween(weekStart(itemStart), weekStart(now()))/7 + 1
@@ -97,8 +106,11 @@ func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
 		return threeColumn(left, "", vel, width)
 	}
 
-	// Still ahead: no week to be in, so show what the plan will demand.
-	if ctx.itemStart.After(now()) {
+	// Still ahead: no week to be in, so show what the plan will demand. Compare
+	// by week, not by instant: itemStart is a UTC-midnight Monday and now() is
+	// local, so a raw After() would flip for a few hours either side of the
+	// boundary.
+	if weekStart(ctx.itemStart).After(weekStart(now())) {
 		left := dimStyle.Render(fmt.Sprintf("%d weeks", item.duration))
 		center := dimStyle.Render(fmt.Sprintf("~%d/week", ceilDiv(len(item.tasks), item.duration)))
 		return threeColumn(left, center, vel, width)
@@ -111,8 +123,7 @@ func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
 		left = lipgloss.NewStyle().Foreground(errorColor).Render(weekText)
 	}
 
-	status := item.getTaskStatus()
-	needed := ceilDiv(status.total-status.done, max(1, item.duration-week+1))
+	needed := weeklyQuota(item, week, doneThisWeek)
 	pace := fmt.Sprintf("%d/%d", doneThisWeek, needed)
 	center := dimStyle.Render("Tasks done: ") + paceStyle(doneThisWeek, needed).Render(pace)
 

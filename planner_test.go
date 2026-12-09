@@ -342,3 +342,34 @@ func TestPlannerViewTimelineNone(t *testing.T) {
 		t.Errorf("weeks mode lost its timeline:\n%s", out)
 	}
 }
+
+// Velocity and the weekly count are snapshotted into the detail context, so
+// checking a task off has to rebuild it. Otherwise the figures sit frozen
+// until the pane is closed.
+func TestDetailContextRefreshesOnSave(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	prj := projectFixture(t)
+	prj.filePath = filepath.Join(t.TempDir(), "ROADMAP.md")
+	prj.items[1].tasks = []task{{title: "a"}, {title: "b"}}
+
+	m, _ := makePlannerViewModel(prj)
+	m.cursor = 2 // the second item
+	m.gotoDetail()
+	if m.detail.ctx.velocityOK {
+		t.Fatal("no stamps yet, so velocity should be unknown")
+	}
+
+	// check the first task off, exactly as the detail pane would
+	prj.items[1].tasks[0].completed = true
+	prj.items[1].tasks[0].completedOn = now()
+	if _, cmd := m.Update(detailSaveMsg{}); cmd != nil {
+		_ = cmd()
+	}
+
+	if !m.detail.ctx.velocityOK {
+		t.Errorf("velocity still unknown after a save: %+v", m.detail.ctx)
+	}
+	if m.detail.ctx.velocity != 1 {
+		t.Errorf("velocity = %v, want 1", m.detail.ctx.velocity)
+	}
+}

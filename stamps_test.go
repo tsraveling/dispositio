@@ -260,3 +260,83 @@ func TestStampSurvivesSaveAndReload(t *testing.T) {
 		t.Errorf("stamp survived an uncheck:\n%s", read())
 	}
 }
+
+// The milestone-completion prompt renders below the task list and leaves the
+// cursor row intact, so it must not blank that row's date. The delete and
+// sweep prompts do replace the row, so there the date goes.
+func TestStampVisibilityPerConfirmKind(t *testing.T) {
+	it := &milestone{title: "M", duration: 1, tasks: []task{
+		{title: "a", completed: true, completedOn: mustDate(t, "Jun 2 2026")},
+	}}
+	tests := []struct {
+		kind    confirmKind
+		visible bool
+	}{
+		{confirmToggleCompletion, true},
+		{confirmDeleteItem, false},
+		{confirmCompleteSubtasks, false},
+	}
+	for _, tt := range tests {
+		d := newDetail(t, it)
+		d.taskCursor, d.subCursor = 0, -1
+		d.confirm = newConfirm(tt.kind, "Prompt?")
+		d.mode = detailConfirming
+
+		out := plain(getBody(it, &d, 80, 40, d.ctx))
+		if got := strings.Contains(out, "[06.02.26]"); got != tt.visible {
+			t.Errorf("confirm kind %v: stamp visible = %v, want %v, in:\n%s", tt.kind, got, tt.visible, out)
+		}
+	}
+}
+
+// A file written on Windows arrives with CRLF. The CR must not ride along in
+// titles, or stamps go unrecognised and the first check-off writes a CR into
+// the middle of a line.
+func TestParseHandlesCRLF(t *testing.T) {
+	src := "```\r\nProject Name: CRLF\r\n```\r\n\r\n# M (2)\r\n\r\n- [x] done [06.02.26]\r\n  - [x] sub [06.03.26]\r\n- [ ] open\r\n"
+	var p project
+	parseProject(src, &p)
+
+	if p.name != "CRLF" {
+		t.Errorf("name = %q", p.name)
+	}
+	tasks := p.items[0].tasks
+	if tasks[0].title != "done" || !tasks[0].completedOn.Equal(mustDate(t, "Jun 2 2026")) {
+		t.Errorf("task = %q, %v", tasks[0].title, tasks[0].completedOn)
+	}
+	if tasks[0].subtasks[0].title != "sub" || tasks[0].subtasks[0].completedOn.IsZero() {
+		t.Errorf("subtask = %q, %v", tasks[0].subtasks[0].title, tasks[0].subtasks[0].completedOn)
+	}
+	if tasks[1].title != "open" {
+		t.Errorf("open task = %q", tasks[1].title)
+	}
+	if out := renderProject(p); strings.Contains(out, "\r") {
+		t.Errorf("a CR survived into the output:\n%q", out)
+	}
+}
+
+// Documents a known sharp edge rather than asserting it is right: a task that
+// was already complete and already ended in a date-shaped bracket is read as a
+// stamp, because nothing distinguishes a stamp this app wrote from a note a
+// person typed. Unchecking it then drops that text from the file.
+func TestCompletedTaskWithBracketedNoteIsReadAsAStamp(t *testing.T) {
+	var p project
+	parseProject("# M\n\n- [x] ship v1 [12.25.26]\n", &p)
+
+	tk := p.items[0].tasks[0]
+	if tk.title != "ship v1" || !tk.completedOn.Equal(mustDate(t, "Dec 25 2026")) {
+		t.Fatalf("got %q, %v", tk.title, tk.completedOn)
+	}
+
+	// checked, it round-trips unchanged
+	if out := renderProject(p); !strings.Contains(out, "- [x] ship v1 [12.25.26]") {
+		t.Errorf("round trip changed a checked task:\n%s", out)
+	}
+
+	// unchecked, the bracket text does not come back
+	p.items[0].tasks[0].completed = false
+	p.items[0].tasks[0].completedOn = mustDate(t, "Jan 1 0001")
+	if out := renderProject(p); strings.Contains(out, "12.25.26") {
+		t.Errorf("unexpected: the note survived an uncheck:\n%s", out)
+	}
+}

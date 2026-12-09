@@ -203,7 +203,7 @@ func writeDate(t time.Time) string {
 const completionDateFormat = "01.02.06"
 
 // Matches the ` [mm.dd.yy]` stamp at the end of a task line.
-var completionDateRe = regexp.MustCompile(`\s*\[(\d{2}\.\d{2}\.\d{2})\]$`)
+var completionDateRe = regexp.MustCompile(`\s*\[(\d{2}\.\d{2}\.\d{2})\]\s*$`)
 
 // splits a trailing completion stamp off a title. Returns the title unchanged
 // and a zero time when there is no stamp.
@@ -272,6 +272,9 @@ func writeCodeBlock(keys []string, m map[string]string) string {
 var durationRe = regexp.MustCompile(`\((\d+)\)\s*$`)
 
 func parseProject(content string, prj *project) {
+	// A file edited on Windows arrives with CRLF. Left alone, the CR rides
+	// along inside every title and gets written back mid-line.
+	content = strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(content, "\n")
 
 	// Leading code block holds project metadata

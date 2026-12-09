@@ -575,15 +575,22 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 		}
 	}
 
-	// The stamp hangs off the end of a row's title, but never when that row has
-	// been replaced by the edit field or a confirm prompt.
+	// The stamp hangs off the end of a row's title, but never when titleCell has
+	// swapped that row out for the edit field or a confirm prompt. The
+	// milestone-completion prompt renders elsewhere and leaves the row alone,
+	// so it must not blank the stamp.
 	stamp := func(on time.Time, ti, si int) string {
 		if on.IsZero() {
 			return ""
 		}
-		if active && dv.taskCursor == ti && dv.subCursor == si &&
-			(dv.mode == detailEditingTask || dv.mode == detailConfirming) {
-			return ""
+		if active && dv.taskCursor == ti && dv.subCursor == si {
+			switch {
+			case dv.mode == detailEditingTask:
+				return ""
+			case dv.mode == detailConfirming &&
+				(dv.confirm.kind == confirmDeleteItem || dv.confirm.kind == confirmCompleteSubtasks):
+				return ""
+			}
 		}
 		return dimStyle.Render(formatCompletionDate(on))
 	}

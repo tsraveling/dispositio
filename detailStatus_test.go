@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -152,5 +154,101 @@ func TestPaceStyle(t *testing.T) {
 				t.Errorf("colour = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// itemStart is a UTC-midnight Monday and now() is local, so deciding "future"
+// by instant flips the line for hours either side of the boundary. It has to
+// be decided by week.
+func TestStatusLineFutureBoundaryIgnoresZoneOffset(t *testing.T) {
+	it := &milestone{title: "M", duration: 3, tasks: []task{{title: "a"}, {title: "b"}, {title: "c"}}}
+	start := mustDate(t, "Jun 8 2026") // a Monday, UTC midnight
+
+	// local wall-clock readings, which is what the user actually sees
+	tests := []struct {
+		name   string
+		zone   string
+		y      int
+		mo     time.Month
+		d, h   int
+		future bool
+	}{
+		{"the sunday evening before, behind UTC", "America/New_York", 2026, time.June, 7, 20, true},
+		{"the monday morning it starts, ahead of UTC", "Australia/Sydney", 2026, time.June, 8, 8, false},
+		{"midweek", "UTC", 2026, time.June, 10, 12, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tt.zone)
+			if err != nil {
+				t.Skipf("zone %s unavailable", tt.zone)
+			}
+			defer stubNow(t, time.Date(tt.y, tt.mo, tt.d, tt.h, 0, 0, 0, loc))()
+
+			ctx := detailContext{itemStart: start, timeline: timelineWeeks}
+			got := plain(milestoneStatusLine(it, ctx, 80))
+			isFuture := strings.Contains(got, "3 weeks")
+			if isFuture != tt.future {
+				t.Errorf("future = %v, want %v, in:\n%q", isFuture, tt.future, got)
+			}
+			if !isFuture && strings.Contains(got, "Week 0/") {
+				t.Errorf("there is no week zero:\n%q", got)
+			}
+		})
+	}
+}
+
+// The week's quota is fixed when the week opens. Closing tasks must move the
+// numerator only, or the pair reads as met before the work is done.
+func TestStatusLineQuotaHoldsStillAsTasksClose(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))() // Monday of week two
+	tasks := make([]task, 10)
+	for i := range tasks {
+		tasks[i] = task{title: string(rune('a' + i))}
+	}
+	it := &milestone{title: "M", duration: 3, tasks: tasks}
+	ctx := detailContext{itemStart: mustDate(t, "Jun 1 2026"), timeline: timelineWeeks}
+
+	// 10 open over the 2 weeks left asks for 5 this week, and keeps asking 5
+	for i := 0; i < 6; i++ {
+		got := plain(milestoneStatusLine(it, ctx, 80))
+		want := fmt.Sprintf("Tasks done: %d/5", i)
+		if !strings.Contains(got, want) {
+			t.Fatalf("after %d closed: want %q in:\n%q", i, want, got)
+		}
+		if i < len(it.tasks) {
+			it.tasks[i].completed = true
+			it.tasks[i].completedOn = now()
+		}
+	}
+}
+
+// Green must not arrive before the quota does. Both halves come from the
+// production functions, so a regression in either is caught here: lipgloss
+// emits no ANSI under test, so the colour cannot be read back off the
+// rendered line.
+func TestStatusLineGoesGreenOnlyAtQuota(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	tasks := make([]task, 10)
+	for i := range tasks {
+		tasks[i] = task{title: string(rune('a' + i))}
+	}
+	it := &milestone{title: "M", duration: 3, tasks: tasks}
+
+	for closed := 0; closed <= 5; closed++ {
+		for i := 0; i < closed; i++ {
+			it.tasks[i].completed = true
+			it.tasks[i].completedOn = now()
+		}
+		doneThisWeek := it.tasksCompletedInWeek(now())
+		needed := weeklyQuota(it, weeksInto(mustDate(t, "Jun 1 2026")), doneThisWeek)
+		green := paceStyle(doneThisWeek, needed).GetForeground() == lipgloss.TerminalColor(doneColor)
+		if green != (closed >= 5) {
+			t.Errorf("%d of 5 closed: green = %v", closed, green)
+		}
+		for i := range it.tasks {
+			it.tasks[i].completed = false
+			it.tasks[i].completedOn = time.Time{}
+		}
 	}
 }

@@ -97,6 +97,14 @@ func (m *plannerViewModel) detailContextFor(idx int) detailContext {
 	}
 }
 
+// Velocity and the weekly count both move as tasks are checked off, so the
+// open detail pane needs its context rebuilt after every save.
+func (m *plannerViewModel) refreshDetailContext() {
+	if m.detail != nil && !m.onMeta() {
+		m.detail.ctx = m.detailContextFor(m.itemIndex())
+	}
+}
+
 func (m *plannerViewModel) gotoDetail() {
 	if !m.onMeta() {
 		idx := m.itemIndex()
@@ -151,6 +159,7 @@ func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if _, ok := msg.(detailSaveMsg); ok {
 		m.persist()
+		m.refreshDetailContext()
 		return m, nil
 	}
 	if s, ok := msg.(settingsSavedMsg); ok {
@@ -494,12 +503,12 @@ func (m plannerViewModel) plannerView() string {
 		for w := range renderWeeks {
 
 			// TODO: Add start of week day to config.ini
-			weekStart := monday.AddDate(0, 0, weekRow*7)
-			wsYear, week := weekStart.ISOWeek()
+			rowStart := monday.AddDate(0, 0, weekRow*7)
+			wsYear, week := rowStart.ISOWeek()
 
 			// If item is finished, stop after the week it was completed
 			sameWeekFinish := false
-			if useTimeline && !it.finished.IsZero() && weekStart.After(it.finished) {
+			if useTimeline && !it.finished.IsZero() && rowStart.After(it.finished) {
 				if w == 0 {
 					// Multiple milestones finished in the same week:
 					// render a single collapsed row instead of skipping.
@@ -510,7 +519,7 @@ func (m plannerViewModel) plannerView() string {
 			}
 
 			// TODO: Add EU-style dates to config.ini
-			date := fmt.Sprintf("%d.%d", int(weekStart.Month()), weekStart.Day())
+			date := fmt.Sprintf("%d.%d", int(rowStart.Month()), rowStart.Day())
 
 			var leftSide string
 			rightStyle := normalStyle
