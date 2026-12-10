@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // builds a detail model over a milestone, leaving the cursor where the
 // constructor put it.
@@ -475,5 +478,32 @@ func TestStartEditingNew(t *testing.T) {
 	}
 	if !d.input.Focused() {
 		t.Error("input should be focused")
+	}
+}
+
+// A wrapped task or subtask row continues under the start of its text, not
+// under the checkbox.
+func TestDetailBodyHangingIndent(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 1 2026"))()
+	it := tasksFixture()
+	it.tasks[0].title = strings.Repeat("word ", 30)
+	it.tasks[1].open = true
+	it.tasks[1].subtasks[0].title = strings.Repeat("sub ", 30)
+
+	lines := strings.Split(bodyFor(t, it, true, timelineWeeks), "\n")
+	var taskCont, subCont int
+	for _, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "      word"):
+			taskCont++
+		case strings.HasPrefix(l, "        sub"):
+			subCont++
+		}
+	}
+	if taskCont == 0 {
+		t.Errorf("no task continuation line indented to 6 columns:\n%s", strings.Join(lines, "\n"))
+	}
+	if subCont == 0 {
+		t.Errorf("no subtask continuation line indented to 8 columns:\n%s", strings.Join(lines, "\n"))
 	}
 }

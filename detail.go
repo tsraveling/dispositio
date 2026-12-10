@@ -522,6 +522,34 @@ func renderProgressBar(width int, ratio float64, active bool) string {
 	return progress.New(opts...).ViewAs(ratio)
 }
 
+// One logical row of the detail body. Continuation lines of a wrapped row are
+// indented to sit under where text starts, past prefix.
+type bodyLine struct {
+	prefix string
+	text   string
+	indent int
+}
+
+func newBodyLine(prefix, text string) bodyLine {
+	return bodyLine{prefix: prefix, text: text, indent: lipgloss.Width(prefix)}
+}
+
+// splits the row into display lines at the given content width.
+func (b bodyLine) wrap(contentWidth int) []string {
+	w := max(4, contentWidth-b.indent)
+	lines := strings.Split(lipgloss.NewStyle().Width(w).Render(b.text), "\n")
+	pad := strings.Repeat(" ", b.indent)
+	out := make([]string, 0, len(lines))
+	for i, l := range lines {
+		if i == 0 {
+			out = append(out, b.prefix+l)
+			continue
+		}
+		out = append(out, pad+l)
+	}
+	return out
+}
+
 func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detailContext) string {
 	title := titleStyle.Render(item.title)
 	active := dv != nil
@@ -598,49 +626,45 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	// Build the task list as discrete logical lines so the body can be
 	// windowed around the cursor (see assembly + clipping below). cursorTaskLine
 	// is the index, within taskLines, of the currently selected row.
-	var taskLines []string
+	var taskLines []bodyLine
 	cursorTaskLine := -1
 	if len(item.tasks) == 0 {
 		if active {
-			taskLines = append(taskLines, dimStyle.Italic(true).Render("No tasks; a to add one"))
+			taskLines = append(taskLines, bodyLine{text: dimStyle.Italic(true).Render("No tasks; a to add one")})
 		}
 	} else {
 		for ti := range item.tasks {
 			t := &item.tasks[ti]
 			taskSelected := active && dv.taskCursor == ti && dv.subCursor == -1
 
-			var line strings.Builder
-			line.WriteString(checkbox(t.completed, taskSelected))
+			var prefix strings.Builder
+			prefix.WriteString(checkbox(t.completed, taskSelected))
 
 			if len(t.subtasks) > 0 {
 				count := fmt.Sprintf("(%d/%d) ", t.completedSubtasks(), len(t.subtasks))
 				if t.open {
-					line.WriteString(primaryStyle.Render(count))
+					prefix.WriteString(primaryStyle.Render(count))
 				} else {
-					line.WriteString(dimStyle.Render(count))
+					prefix.WriteString(dimStyle.Render(count))
 				}
 			}
 
-			line.WriteString(titleCell(t.title, t.completed, taskSelected, ti, -1))
-			line.WriteString(stamp(t.completedOn, ti, -1))
+			text := titleCell(t.title, t.completed, taskSelected, ti, -1) + stamp(t.completedOn, ti, -1)
 			if taskSelected {
 				cursorTaskLine = len(taskLines)
 			}
-			taskLines = append(taskLines, line.String())
+			taskLines = append(taskLines, newBodyLine(prefix.String(), text))
 
 			if t.open {
 				for si := range t.subtasks {
 					st := &t.subtasks[si]
 					subSelected := active && dv.taskCursor == ti && dv.subCursor == si
-					var sl strings.Builder
-					sl.WriteString("  ")
-					sl.WriteString(checkbox(st.completed, subSelected))
-					sl.WriteString(titleCell(st.title, st.completed, subSelected, ti, si))
-					sl.WriteString(stamp(st.completedOn, ti, si))
+					subPrefix := "  " + checkbox(st.completed, subSelected)
+					subText := titleCell(st.title, st.completed, subSelected, ti, si) + stamp(st.completedOn, ti, si)
 					if subSelected {
 						cursorTaskLine = len(taskLines)
 					}
-					taskLines = append(taskLines, sl.String())
+					taskLines = append(taskLines, newBodyLine(subPrefix, subText))
 				}
 			}
 		}
@@ -725,24 +749,29 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	// Assemble the body as a flat list of logical lines, tracking which line
 	// holds the cursor. A blank string entry is a spacer (matches the old
 	// "\n\n" separators).
-	var logical []string
+	var logical []bodyLine
 	cursorLogical := -1
-	addBlock := func(s string) { logical = append(logical, strings.Split(s, "\n")...) }
+	addBlock := func(s string) {
+		for _, l := range strings.Split(s, "\n") {
+			logical = append(logical, bodyLine{text: l})
+		}
+	}
+	addSpacer := func() { logical = append(logical, bodyLine{}) }
 
 	addBlock(title)
-	logical = append(logical, "")
+	addSpacer()
 	addBlock(desc)
 	if progressBlock != "" {
-		logical = append(logical, "")
+		addSpacer()
 		addBlock(progressBlock)
 	}
-	logical = append(logical, "")
+	addSpacer()
 	taskStart := len(logical)
 	logical = append(logical, taskLines...)
 	if cursorTaskLine >= 0 {
 		cursorLogical = taskStart + cursorTaskLine
 	}
-	logical = append(logical, "")
+	addSpacer()
 	addBlock(itemStatus)
 
 	// Expand each logical line into the display lines it actually occupies once
@@ -750,14 +779,13 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	// correctly. contentWidth mirrors detailStyle: Width(w-2) minus horizontal
 	// padding of 2 on each side.
 	contentWidth := max(10, width-6)
-	wrap := lipgloss.NewStyle().Width(contentWidth)
 	var display []string
 	cursorDisplay := -1
 	for i, ll := range logical {
 		if i == cursorLogical {
 			cursorDisplay = len(display)
 		}
-		display = append(display, strings.Split(wrap.Render(ll), "\n")...)
+		display = append(display, ll.wrap(contentWidth)...)
 	}
 
 	// Window the display lines so the cursor row stays visible and the content
