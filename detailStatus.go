@@ -111,7 +111,8 @@ func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
 	// local, so a raw After() would flip for a few hours either side of the
 	// boundary.
 	if weekStart(ctx.itemStart).After(weekStart(now())) {
-		left := dimStyle.Render(fmt.Sprintf("%d weeks", item.duration))
+		status := item.getTaskStatus()
+		left := dimStyle.Render(fmt.Sprintf("%d in %d weeks", status.total-status.done, item.duration))
 		center := dimStyle.Render(fmt.Sprintf("~%d/week", ceilDiv(len(item.tasks), item.duration)))
 		return threeColumn(left, center, vel, width)
 	}

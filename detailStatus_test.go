@@ -110,7 +110,7 @@ func TestStatusLineFuture(t *testing.T) {
 	}}
 
 	got := statusFor(t, it, "Jul 6 2026", timelineWeeks)
-	for _, want := range []string{"4 weeks", "~2/week"} {
+	for _, want := range []string{"5 in 4 weeks", "~2/week"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%q", want, got)
 		}
@@ -187,7 +187,7 @@ func TestStatusLineFutureBoundaryIgnoresZoneOffset(t *testing.T) {
 
 			ctx := detailContext{itemStart: start, timeline: timelineWeeks}
 			got := plain(milestoneStatusLine(it, ctx, 80))
-			isFuture := strings.Contains(got, "3 weeks")
+			isFuture := strings.Contains(got, " in 3 weeks")
 			if isFuture != tt.future {
 				t.Errorf("future = %v, want %v, in:\n%q", isFuture, tt.future, got)
 			}
