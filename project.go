@@ -11,10 +11,20 @@ import (
 
 // @region data:model -- MILESTONE/TASK/PROJECT TYPES
 
-type subtask struct {
+type project struct {
+	filePath  string
+	name      string
+	startDate time.Time // zero value means unset
+	items     []milestone
+	timeline  timelineMode
+}
+
+type milestone struct {
 	title       string
-	completed   bool
-	completedOn time.Time // zero unless completed
+	duration    int // in weeks
+	description string
+	tasks       []task
+	finished    time.Time
 }
 
 type task struct {
@@ -24,6 +34,30 @@ type task struct {
 	subtasks    []subtask
 	open        bool // ui only
 }
+
+type subtask struct {
+	title       string
+	completed   bool
+	completedOn time.Time // zero unless completed
+}
+
+type taskStatus struct {
+	total int
+	done  int
+}
+
+// how milestones map onto calendar time.
+type timelineMode int
+
+const (
+	timelineWeeks timelineMode = iota // default; not written to file
+	timelineNone                      // durations kept, dates decorative
+	timelineModeCount
+)
+
+// @region data:methods -- METHODS BY TYPE
+
+// SECTION: Task methods
 
 // a task with no subtasks is trivially done.
 func (t task) allSubtasksDone() bool {
@@ -49,13 +83,7 @@ func (t task) incompleteSubtasks() int {
 	return len(t.subtasks) - t.completedSubtasks()
 }
 
-type milestone struct {
-	title       string
-	duration    int // in weeks
-	description string
-	tasks       []task
-	finished    time.Time
-}
+// SECTION: Milestone methods
 
 // e.g. "(3.14)" for a completed item, "" if not finished.
 func (i *milestone) dateString() string {
@@ -69,11 +97,6 @@ func (i *milestone) isFinished() bool {
 	return !i.finished.IsZero()
 }
 
-type taskStatus struct {
-	total int
-	done  int
-}
-
 func (i *milestone) getTaskStatus() taskStatus {
 	done := 0
 	for _, t := range i.tasks {
@@ -83,8 +106,6 @@ func (i *milestone) getTaskStatus() taskStatus {
 	}
 	return taskStatus{total: len(i.tasks), done: done}
 }
-
-// @region data:timeline -- WEEK MATH (start dates, actual weeks, current)
 
 // weeks from itemStart to the item's end (finished date, or now if
 // still in progress).
@@ -125,6 +146,8 @@ func (i *milestone) weeksRendered(itemStart time.Time) int {
 	return weeks
 }
 
+// SECTION: Project methods
+
 // true if the item at idx is the first non-completed item — i.e. the
 // one actively being worked on.
 func (p *project) isCurrent(idx int) bool {
@@ -154,22 +177,11 @@ func (p *project) itemStartDate(idx int) time.Time {
 	return monday.AddDate(0, 0, weekRow*7)
 }
 
-type project struct {
-	filePath  string
-	name      string
-	startDate time.Time // zero value means unset
-	items     []milestone
-	timeline  timelineMode
+func (p *project) save() error {
+	return saveProject(*p)
 }
 
-// how milestones map onto calendar time.
-type timelineMode int
-
-const (
-	timelineWeeks timelineMode = iota // default; not written to file
-	timelineNone                      // durations kept, dates decorative
-	timelineModeCount
-)
+// SECTION: TimelineMode methods
 
 func (t timelineMode) String() string {
 	switch t {
@@ -188,7 +200,15 @@ func parseTimelineMode(s string) timelineMode {
 	return timelineWeeks
 }
 
+//SECTION: Date formats and task completion
+// @region data:stamp -- DATE FORMATS + TASK COMPLETION STAMPS
+
 const dateFormat = "Jan 2 2006"
+
+const completionDateFormat = "01.02.06"
+
+// Matches the ` [mm.dd.yy]` stamp at the end of a task line.
+var completionDateRe = regexp.MustCompile(`\s*\[(\d{2}\.\d{2}\.\d{2})\]\s*$`)
 
 func readDate(s string) (time.Time, error) {
 	return time.Parse(dateFormat, s)
@@ -197,13 +217,6 @@ func readDate(s string) (time.Time, error) {
 func writeDate(t time.Time) string {
 	return t.Format(dateFormat)
 }
-
-// @region data:stamp -- TASK COMPLETION STAMPS
-
-const completionDateFormat = "01.02.06"
-
-// Matches the ` [mm.dd.yy]` stamp at the end of a task line.
-var completionDateRe = regexp.MustCompile(`\s*\[(\d{2}\.\d{2}\.\d{2})\]\s*$`)
 
 // splits a trailing completion stamp off a title. Returns the title unchanged
 // and a zero time when there is no stamp.
@@ -234,6 +247,9 @@ func stampedTitle(title string, completed bool, on time.Time) string {
 
 // @region data:parse -- MARKDOWN PARSE (load)
 
+// Matches e.g. `abcd (1)` -> `(1)`
+var durationRe = regexp.MustCompile(`\((\d+)\)\s*$`)
+
 // extracts key-value pairs from a fenced code block.
 // Returns the map and the number of lines consumed (0 if no block found).
 func parseCodeBlock(lines []string) (map[string]string, int) {
@@ -253,23 +269,6 @@ func parseCodeBlock(lines []string) (map[string]string, int) {
 	// Unterminated block — ignore it
 	return nil, 0
 }
-
-// serializes a map into a fenced code block string.
-// Keys are written in the order provided.
-func writeCodeBlock(keys []string, m map[string]string) string {
-	var b strings.Builder
-	b.WriteString("```\n")
-	for _, k := range keys {
-		if v, ok := m[k]; ok {
-			b.WriteString(k + ": " + v + "\n")
-		}
-	}
-	b.WriteString("```\n")
-	return b.String()
-}
-
-// Matches e.g. `abcd (1)` -> `(1)`
-var durationRe = regexp.MustCompile(`\((\d+)\)\s*$`)
 
 func parseProject(content string, prj *project) {
 	// A file edited on Windows arrives with CRLF. Left alone, the CR rides
@@ -401,7 +400,37 @@ func parseItems(lines []string) []milestone {
 	return items
 }
 
+func loadProject(fp string) (*project, error) {
+	data, err := os.ReadFile(fp)
+	if err != nil {
+		return nil, err
+	}
+
+	prj := project{filePath: fp}
+	parseProject(string(data), &prj)
+
+	if prj.startDate.IsZero() {
+		prj.startDate = now()
+	}
+
+	return &prj, nil
+}
+
 // @region data:save -- MARKDOWN SERIALIZE (save)
+
+// serializes a map into a fenced code block string.
+// Keys are written in the order provided.
+func writeCodeBlock(keys []string, m map[string]string) string {
+	var b strings.Builder
+	b.WriteString("```\n")
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			b.WriteString(k + ": " + v + "\n")
+		}
+	}
+	b.WriteString("```\n")
+	return b.String()
+}
 
 // serializes a project to its markdown representation.
 func renderProject(p project) string {
@@ -473,24 +502,4 @@ func renderProject(p project) string {
 
 func saveProject(p project) error {
 	return os.WriteFile(p.filePath, []byte(renderProject(p)), 0644)
-}
-
-func (p *project) save() error {
-	return saveProject(*p)
-}
-
-func loadProject(fp string) (*project, error) {
-	data, err := os.ReadFile(fp)
-	if err != nil {
-		return nil, err
-	}
-
-	prj := project{filePath: fp}
-	parseProject(string(data), &prj)
-
-	if prj.startDate.IsZero() {
-		prj.startDate = now()
-	}
-
-	return &prj, nil
 }
