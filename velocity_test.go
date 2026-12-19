@@ -698,3 +698,220 @@ func TestVelocityRowsFirstRowIsNotAYearChange(t *testing.T) {
 		t.Error("the project's first row claimed a year change")
 	}
 }
+
+// A finished milestone dated below an open one makes span ends non-monotonic.
+// Reorder keys reach this, so the projection must still clear every row.
+func TestProjectedCompletionClearsEveryRow(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Mar 2 2026"))()
+	p := &project{
+		startDate: mustDate(t, "Jan 5 2026"),
+		timeline:  timelineVelocity,
+		items: []milestone{
+			{title: "open", duration: 5},
+			{title: "done", duration: 2, finished: mustDate(t, "Jan 12 2026")},
+		},
+	}
+	got, ok := p.projectedCompletion()
+	if !ok {
+		t.Fatal("velocity should be known")
+	}
+	spans, _ := p.velocityLayout()
+	if spans[1].end() >= spans[0].end() {
+		t.Fatal("fixture no longer produces non-monotonic span ends")
+	}
+	// Work is not done until the furthest span ends, which here is the open
+	// milestone above, not the last one in the list.
+	furthest := 0.0
+	for _, s := range spans {
+		if s.end() > furthest {
+			furthest = s.end()
+		}
+	}
+	want := p.startMonday().AddDate(0, 0, int(math.Round(furthest*7))-1)
+	if !got.Equal(want) {
+		t.Errorf("projection = %v, want %v (the furthest span end)", got, want)
+	}
+	for _, rows := range p.velocityRows() {
+		for _, r := range rows {
+			if r.show && !r.unknown && got.Before(r.start) {
+				t.Errorf("projection %v precedes a drawn row at %v", got, r.start)
+			}
+		}
+	}
+}
+
+// Elapsed time for a finished milestone must never come out negative, however
+// the layout had to clamp its slot.
+func TestFinishedMilestoneElapsedNeverNegative(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Mar 2 2026"))()
+	p := &project{
+		startDate: mustDate(t, "Jan 5 2026"),
+		timeline:  timelineVelocity,
+		items: []milestone{
+			{title: "open", duration: 5},
+			{title: "done", duration: 2, finished: mustDate(t, "Jan 12 2026")},
+		},
+	}
+	start := p.itemStartDate(1)
+	if start.After(weekStart(p.items[1].finished)) {
+		t.Errorf("slot starts %v, past its own finish week %v",
+			start, weekStart(p.items[1].finished))
+	}
+	if got := p.items[1].actualWeeks(start); got < 0 {
+		t.Errorf("actualWeeks = %d, want nothing negative", got)
+	}
+}
+
+// Before any pace exists the first row still has to behave like a date: it
+// takes the current-week highlight and announces a new year.
+func TestVelocityRowsUnknownKeepsRowFlags(t *testing.T) {
+	// Jan 4 2027 is a Monday in ISO week 1.
+	defer stubNow(t, time.Date(2027, time.January, 4, 0, 0, 0, 0, time.UTC))()
+	p := &project{
+		startDate: time.Date(2027, time.January, 4, 0, 0, 0, 0, time.UTC),
+		timeline:  timelineVelocity,
+		items:     []milestone{{title: "a", duration: 2}, {title: "b", duration: 1}},
+	}
+	first := p.velocityRows()[0][0]
+	if !first.current {
+		t.Error("the project starts this week, so its first row is current")
+	}
+	if !first.newYear {
+		t.Error("the project starts in ISO week 1, so its first row shows the year")
+	}
+	if got := velocityDateColumn(first); got != "2027 1.4   " {
+		t.Errorf("first row rendered %q, want the year", got)
+	}
+	// Later milestones still have no date to give.
+	if second := p.velocityRows()[1][0]; !second.unknown || second.current || second.newYear {
+		t.Errorf("later rows should stay unknown and unflagged: %+v", second)
+	}
+}
+
+// "+" promises that weeks are skipped. Just above one point a week almost
+// every row clips a sliver off the next week while the row below still lands
+// on it, so marking those rows made "W24+" sit directly above "W25".
+func TestVelocityRowsPlusOnlyWhenWeeksAreSkipped(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 29 2026"))()
+	p := velProject(t,
+		milestone{title: "done", duration: 7, finished: mustDate(t, "Jun 22 2026")},
+		milestone{title: "open", duration: 8},
+	)
+
+	type shownRow struct {
+		week  int
+		multi bool
+	}
+	var shown []shownRow
+	for _, rows := range p.velocityRows() {
+		for _, r := range rows {
+			if r.show {
+				shown = append(shown, shownRow{daysBetween(p.startMonday(), r.start) / 7, r.multi})
+			}
+		}
+	}
+	if len(shown) < 3 {
+		t.Fatalf("fixture should print several weeks, got %v", shown)
+	}
+	for i := 0; i+1 < len(shown); i++ {
+		gap := shown[i+1].week - shown[i].week
+		if gap == 1 && shown[i].multi {
+			t.Errorf("week %d is marked \"+\" but week %d follows it directly",
+				shown[i].week, shown[i+1].week)
+		}
+		if gap > 1 && !shown[i].multi {
+			t.Errorf("week %d skips to %d but carries no \"+\"",
+				shown[i].week, shown[i+1].week)
+		}
+	}
+}
+
+// And the marker still appears where the spec's case B calls for it.
+func TestVelocityRowsPlusSurvivesRealSkips(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jul 6 2026"))()
+	p := velProject(t,
+		milestone{title: "a", duration: 2, finished: mustDate(t, "Jun 5 2026")},
+		milestone{title: "b", duration: 2, finished: mustDate(t, "Jun 29 2026")},
+	)
+	eqTokens(t, rowTokens(t, p), []string{"W23", "", "W24+", "W26+"})
+}
+
+// Neighbouring spans share their boundary week, so at most one row may claim
+// the current week.
+func TestVelocityRowsExactlyOneCurrentRow(t *testing.T) {
+	fixtures := []struct {
+		name  string
+		at    string
+		items []milestone
+	}{
+		{"slow pace, weeks skipped", "Dec 18 2026", []milestone{
+			{title: "done", duration: 8, finished: mustDate(t, "Jul 6 2026")},
+			{title: "open", duration: 8},
+			{title: "later", duration: 5},
+		}},
+		{"around one point a week", "Jun 29 2026", []milestone{
+			{title: "done", duration: 7, finished: mustDate(t, "Jun 22 2026")},
+			{title: "open", duration: 8},
+		}},
+		{"several points a week", "Jun 15 2026", []milestone{
+			{title: "done", duration: 8, finished: mustDate(t, "Jun 1 2026")},
+			{title: "open", duration: 5},
+		}},
+	}
+	for _, f := range fixtures {
+		t.Run(f.name, func(t *testing.T) {
+			defer stubNow(t, mustDate(t, f.at))()
+			p := velProject(t, f.items...)
+
+			var marked []int
+			for _, rows := range p.velocityRows() {
+				for _, r := range rows {
+					if r.current {
+						if !r.show {
+							t.Error("a blank row claimed the current week, so nothing highlights")
+						}
+						marked = append(marked, daysBetween(p.startMonday(), r.start)/7)
+					}
+				}
+			}
+			if len(marked) != 1 {
+				t.Fatalf("%d rows claim the current week, want exactly 1: weeks %v",
+					len(marked), marked)
+			}
+
+			// It must be the last row to have started on or before this week.
+			nowWeek := daysBetween(p.startMonday(), weekStart(now())) / 7
+			if marked[0] > nowWeek {
+				t.Errorf("the current row starts at week %d, past today's %d", marked[0], nowWeek)
+			}
+			for _, rows := range p.velocityRows() {
+				for _, r := range rows {
+					if !r.show {
+						continue
+					}
+					w := daysBetween(p.startMonday(), r.start) / 7
+					if w <= nowWeek && w > marked[0] {
+						t.Errorf("week %d started later than the marked %d but is not marked",
+							w, marked[0])
+					}
+				}
+			}
+		})
+	}
+}
+
+// Once every milestone is behind you, no row is today.
+func TestVelocityRowsNoCurrentPastTheProject(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Dec 21 2026"))()
+	p := velProject(t,
+		milestone{title: "a", duration: 2, finished: mustDate(t, "Jun 8 2026")},
+		milestone{title: "b", duration: 2, finished: mustDate(t, "Jun 22 2026")},
+	)
+	for _, rows := range p.velocityRows() {
+		for _, r := range rows {
+			if r.current {
+				t.Errorf("row at %v claims today, but the project ended in June", r.start)
+			}
+		}
+	}
+}

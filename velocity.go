@@ -188,8 +188,8 @@ type velocityRow struct {
 	show    bool      // false leaves the column blank: the week did not change
 	unknown bool      // no velocity yet, render "?" in both slots
 	start   time.Time // Monday of the week shown
-	multi   bool      // the row reaches past its own week, so it gets a "+"
-	current bool      // today falls inside this row's span
+	multi   bool      // weeks are skipped after this row, so it gets a "+"
+	current bool      // this row owns the current week; at most one does
 	newYear bool      // first row of a new year, which takes the whole slot
 }
 
@@ -203,41 +203,84 @@ func (p *project) velocityRows() [][]velocityRow {
 	if !ok {
 		// Nothing has finished, so there is no pace to project from. The real
 		// week is known only where the project itself begins.
+		_, isoWeek := monday.ISOWeek()
+		thisWeek := weekStart(now()).Equal(monday)
 		for i := range p.items {
 			rows := make([]velocityRow, max(1, p.items[i].duration))
 			rows[0] = velocityRow{show: true, unknown: i != 0, start: monday}
+			if i == 0 {
+				// Only the project's own first row carries a real week, so it
+				// is the only one that can be today's or start a year.
+				rows[0].current = thisWeek
+				rows[0].newYear = isoWeek == 1
+			}
 			out[i] = rows
 		}
 		return out
 	}
 
 	nowWeek := daysBetween(monday, weekStart(now())) / 7
+	lastWeek := 0 // the final week any span reaches
+	for _, s := range spans {
+		lastWeek = max(lastWeek, int(math.Floor(s.end()-1e-9)))
+	}
+
+	type cell struct{ mi, ri, week int }
+	var shown []cell // every row that prints a week, in order
+
 	prevWeek := -1
 	prevYear := 0
 	for i, s := range spans {
 		rows := make([]velocityRow, s.points)
 		for r := range s.points {
 			week := int(math.Floor(s.start + float64(r)*s.wpp))
-			// A hair under the row's end, so a row that stops exactly on a week
-			// boundary is not credited with the week it never reaches into.
-			last := max(week, int(math.Floor(s.start+float64(r+1)*s.wpp-1e-9)))
 			rowStart := monday.AddDate(0, 0, week*7)
 
 			// A row spanning several weeks can step straight over ISO week 1,
 			// so the year change itself has to raise the flag, not week 1.
 			year, isoWeek := rowStart.ISOWeek()
-			newYear := isoWeek == 1 || (prevYear != 0 && year != prevYear)
 
 			rows[r] = velocityRow{
 				show:    week != prevWeek,
 				start:   rowStart,
-				multi:   last > week,
-				current: week <= nowWeek && nowWeek <= last,
-				newYear: newYear,
+				newYear: isoWeek == 1 || (prevYear != 0 && year != prevYear),
+			}
+			if rows[r].show {
+				shown = append(shown, cell{i, r, week})
 			}
 			prevWeek, prevYear = week, year
 		}
 		out[i] = rows
+	}
+
+	// "+" means weeks are skipped past this row, not that the row clips a
+	// sliver off the next one. Above one point a week nearly every row crosses
+	// a boundary while the row below still lands on the very next week, so
+	// marking those would promise a jump that never comes. Compare each
+	// printed week against the next one printed instead.
+	for i, c := range shown {
+		next := lastWeek + 1
+		if i+1 < len(shown) {
+			next = shown[i+1].week
+		}
+		out[c.mi][c.ri].multi = next-c.week > 1
+	}
+
+	// Exactly one row owns the current week: the last one to have started on
+	// or before it. Neighbouring spans share their boundary week, so asking
+	// "does today fall inside this span" marks two rows whenever one span ends
+	// in the week the next begins. Nothing is marked once today is past the
+	// whole project.
+	if nowWeek <= lastWeek {
+		owner := -1
+		for i, c := range shown {
+			if c.week <= nowWeek {
+				owner = i
+			}
+		}
+		if owner >= 0 {
+			out[shown[owner].mi][shown[owner].ri].current = true
+		}
 	}
 	return out
 }
@@ -250,6 +293,13 @@ func (p *project) projectedCompletion() (time.Time, bool) {
 	if !ok || len(spans) == 0 {
 		return time.Time{}, false
 	}
-	days := max(0, int(math.Round(spans[len(spans)-1].end()*7))-1)
+	// Not spans[len-1]: a finished milestone dated below an open one ends
+	// earlier than the milestone above it, and the projection must still clear
+	// every row drawn.
+	last := 0.0
+	for _, s := range spans {
+		last = math.Max(last, s.end())
+	}
+	days := max(0, int(math.Round(last*7))-1)
 	return p.startMonday().AddDate(0, 0, days), true
 }

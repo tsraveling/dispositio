@@ -170,7 +170,14 @@ func (p *project) itemStartDate(idx int) time.Time {
 		if !ok || idx < 0 || idx >= len(spans) {
 			return monday
 		}
-		return monday.AddDate(0, 0, int(spans[idx].start)*7)
+		start := monday.AddDate(0, 0, int(spans[idx].start)*7)
+		// The layout clamps a milestone dated out of order forward to keep the
+		// column moving, which can push a finished one past its own finish.
+		// Elapsed time would then come out negative.
+		if fin := p.items[idx].finished; !fin.IsZero() && start.After(weekStart(fin)) {
+			return weekStart(fin)
+		}
+		return start
 	}
 	weekRow := 0
 	for i, it := range p.items {
