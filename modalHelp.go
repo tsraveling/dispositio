@@ -27,17 +27,24 @@ var everywhereRows = []helpRow{
 	{"q / ctrl+c", "quit"},
 }
 
-var plannerHelpRows = append([]helpRow{
-	{"", "Planner"},
-	{"↑/↓ j/k", "move cursor"},
-	{"a / o / O", "add item (end / below / above)"},
-	{"e", "rename item or project"},
-	{"s", "project settings"},
-	{"d", "delete item"},
-	{"←/→ h/l", "open / close item detail"},
-	{"K/J", "reorder milestone"},
-	{"H/L", "change duration"},
-}, everywhereRows...)
+// the resize key reads as size, not duration, where estimates are points.
+func plannerRows(mode timelineMode) []helpRow {
+	resize := "change duration"
+	if mode == timelineVelocity {
+		resize = "change size"
+	}
+	return append([]helpRow{
+		{"", "Planner"},
+		{"↑/↓ j/k", "move cursor"},
+		{"a / o / O", "add item (end / below / above)"},
+		{"e", "rename item or project"},
+		{"s", "project settings"},
+		{"d", "delete item"},
+		{"←/→ h/l", "open / close item detail"},
+		{"K/J", "reorder milestone"},
+		{"H/L", resize},
+	}, everywhereRows...)
+}
 
 var detailHelpRows = append([]helpRow{
 	{"", "Detail View"},
@@ -59,8 +66,8 @@ var detailHelpRows = append([]helpRow{
 	{"K/J", "reorder"},
 }, everywhereRows...)
 
-func newPlannerHelpModal() *helpModal { return &helpModal{rows: plannerHelpRows} }
-func newDetailHelpModal() *helpModal  { return &helpModal{rows: detailHelpRows} }
+func newPlannerHelpModal(mode timelineMode) *helpModal { return &helpModal{rows: plannerRows(mode)} }
+func newDetailHelpModal() *helpModal                   { return &helpModal{rows: detailHelpRows} }
 
 func (m *helpModal) Config() modalConfig {
 	return modalConfig{w: 46, h: len(m.rows) + 4, xOffset: 0, yOffset: 0}

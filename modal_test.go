@@ -17,7 +17,7 @@ func TestModalUpdate(t *testing.T) {
 	})
 
 	t.Run("esc closes any modal", func(t *testing.T) {
-		got, cmd := modalUpdate(newPlannerHelpModal(), tea.KeyMsg{Type: tea.KeyEsc})
+		got, cmd := modalUpdate(newPlannerHelpModal(timelineWeeks), tea.KeyMsg{Type: tea.KeyEsc})
 		if got != nil {
 			t.Errorf("modal = %v, want nil", got)
 		}
@@ -49,7 +49,7 @@ func TestModalView(t *testing.T) {
 		cfg.updateWH(30)
 		t.Cleanup(func() { cfg.wh = prev })
 
-		out := plain(modalView(newPlannerHelpModal(), "background text"))
+		out := plain(modalView(newPlannerHelpModal(timelineWeeks), "background text"))
 		if !strings.Contains(out, "this help") {
 			t.Errorf("modal content missing from composite:\n%s", out)
 		}
@@ -74,8 +74,8 @@ func TestHelpModalClosesOnAnyKey(t *testing.T) {
 }
 
 func TestHelpModalConfigHeightTracksRowCount(t *testing.T) {
-	planner := newPlannerHelpModal()
-	if got, want := planner.Config().h, len(plannerHelpRows)+4; got != want {
+	planner := newPlannerHelpModal(timelineWeeks)
+	if got, want := planner.Config().h, len(plannerRows(timelineWeeks))+4; got != want {
 		t.Errorf("height = %d, want %d", got, want)
 	}
 	detail := newDetailHelpModal()
@@ -89,7 +89,7 @@ func TestHelpModalConfigHeightTracksRowCount(t *testing.T) {
 
 // section headers render as uppercase labels, key rows as key/description pairs
 func TestHelpModalView(t *testing.T) {
-	out := plain(newPlannerHelpModal().View())
+	out := plain(newPlannerHelpModal(timelineWeeks).View())
 
 	for _, want := range []string{"PLANNER", "EVERYWHERE", "move cursor", "this help", "any key to close"} {
 		if !strings.Contains(out, want) {
@@ -99,7 +99,7 @@ func TestHelpModalView(t *testing.T) {
 }
 
 func TestPlannerAndDetailHelpRowsDiffer(t *testing.T) {
-	planner := plain(newPlannerHelpModal().View())
+	planner := plain(newPlannerHelpModal(timelineWeeks).View())
 	detail := plain(newDetailHelpModal().View())
 
 	if !strings.Contains(detail, "Detail View") && !strings.Contains(detail, "DETAIL VIEW") {
@@ -113,7 +113,7 @@ func TestPlannerAndDetailHelpRowsDiffer(t *testing.T) {
 // every help row must have a description; a blank key marks a section header
 func TestHelpRowsAreWellFormed(t *testing.T) {
 	for name, rows := range map[string][]helpRow{
-		"planner": plannerHelpRows,
+		"planner": plannerRows(timelineWeeks),
 		"detail":  detailHelpRows,
 	} {
 		for i, r := range rows {

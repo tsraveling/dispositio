@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"time"
@@ -45,6 +46,83 @@ type detailContext struct {
 	timeline   timelineMode
 	velocity   float64
 	velocityOK bool // false when the project holds no completion stamps
+
+	// point velocity, a separate measure from the task velocity above and used
+	// only to turn a milestone's point estimate into calendar weeks.
+	pointVelocity   float64
+	pointVelocityOK bool
+}
+
+// the milestone's size translated into weeks at the project's measured pace.
+// False outside velocity mode, and before anything has finished.
+func (c detailContext) weekBudget(item *milestone) (float64, bool) {
+	if c.timeline != timelineVelocity || !c.pointVelocityOK || c.pointVelocity <= 0 {
+		return 0, false
+	}
+	return float64(max(1, item.duration)) / c.pointVelocity, true
+}
+
+// true when the pane can talk about calendar dates at all.
+func (c detailContext) dated(item *milestone) bool {
+	if c.timeline == timelineWeeks {
+		return true
+	}
+	_, ok := c.weekBudget(item)
+	return ok
+}
+
+// the milestone's estimate as it reads on the title row.
+func estimateLabel(item *milestone, mode timelineMode) string {
+	if mode == timelineVelocity {
+		return fmt.Sprintf("%dp", item.duration)
+	}
+	return fmt.Sprintf("%dw", item.duration)
+}
+
+// the estimate line of the status block, worded for the mode.
+func estimateLine(item *milestone, mode timelineMode) string {
+	if mode != timelineVelocity {
+		return fmt.Sprintf("Estimated: %dw", item.duration)
+	}
+	unit := "points"
+	if item.duration == 1 {
+		unit = "point"
+	}
+	return fmt.Sprintf("Estimated Size: %d %s", item.duration, unit)
+}
+
+// the elapsed-time line of the status block. Velocity mode calls it duration,
+// because there is no week estimate for it to be the actual of.
+func elapsedLine(weeks int, mode timelineMode) string {
+	label := "Actual"
+	if mode == timelineVelocity {
+		label = "Duration"
+	}
+	if weeks < 1 {
+		return label + ": <1w"
+	}
+	return fmt.Sprintf("%s: %dw", label, weeks)
+}
+
+// the milestone title, wrapped to leave room for its estimate flush right on
+// the first line. The estimate stays visible however narrow the pane gets.
+func titleBlock(item *milestone, mode timelineMode, contentWidth int) []string {
+	est := estimateLabel(item, mode)
+	estW := lipgloss.Width(est)
+	wrapped := strings.Split(
+		lipgloss.NewStyle().Width(max(4, contentWidth-estW-1)).Render(item.title), "\n")
+
+	out := make([]string, 0, len(wrapped))
+	for i, l := range wrapped {
+		l = strings.TrimRight(l, " ")
+		if i > 0 {
+			out = append(out, titleStyle.Render(l))
+			continue
+		}
+		gap := max(1, contentWidth-lipgloss.Width(l)-estW)
+		out = append(out, titleStyle.Render(l)+strings.Repeat(" ", gap)+textStyle.Render(est))
+	}
+	return out
 }
 
 type detailViewModel struct {
@@ -551,9 +629,12 @@ func (b bodyLine) wrap(contentWidth int) []string {
 }
 
 func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detailContext) string {
-	title := titleStyle.Render(item.title)
 	active := dv != nil
-	useTimeline := ctx.timeline == timelineWeeks
+	// contentWidth mirrors detailStyle: Width(w-2) minus padding of 2 each side.
+	contentWidth := max(10, width-6)
+	titleLines := titleBlock(item, ctx.timeline, contentWidth)
+	budget, hasBudget := ctx.weekBudget(item)
+	useDates := ctx.dated(item)
 
 	var desc string
 	if active && dv.mode == detailEditingDesc {
@@ -680,14 +761,19 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 			line3 := dimStyle.Render("n. " + completionNo[dv.completionNoIdx])
 			itemStatus = fmt.Sprintf("%s\n\n%s\n%s", line1, line2, line3)
 		}
-	} else if item.finished.IsZero() && !useTimeline {
-		// No dates in None mode: planned duration is all we know.
-		itemStatus = dimStyle.Render(fmt.Sprintf("Estimated: %dw", item.duration))
+	} else if item.finished.IsZero() && !useDates {
+		// No dates to give: None mode, or velocity mode before anything has
+		// finished and set a pace. The estimate is all we know.
+		itemStatus = dimStyle.Render(estimateLine(item, ctx.timeline))
 		if active {
 			itemStatus += "\n\n" + dimStyle.Render("~ hit c to mark this item complete. ~")
 		}
 	} else if item.finished.IsZero() {
-		endDate := ctx.itemStart.AddDate(0, 0, item.duration*7-1)
+		planned := float64(item.duration)
+		if hasBudget {
+			planned = budget
+		}
+		endDate := ctx.itemStart.AddDate(0, 0, int(math.Round(planned*7))-1)
 		daysUntil := int(endDate.Sub(now()).Hours() / 24)
 		endStyle := dimStyle
 		if endDate.Before(now()) {
@@ -703,10 +789,10 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 			}
 			itemStatus += dimStyle.Render(fmt.Sprintf(" (%s)", dU))
 			aw := item.actualWeeks(ctx.itemStart)
-			if aw > item.duration {
+			if float64(aw) > planned {
 				overdueStyle := lipgloss.NewStyle().Foreground(errorColor)
-				itemStatus += "\n" + dimStyle.Render(fmt.Sprintf("Estimated: %dw", item.duration))
-				itemStatus += "\n" + overdueStyle.Render(fmt.Sprintf("Actual: %dw", aw))
+				itemStatus += "\n" + dimStyle.Render(estimateLine(item, ctx.timeline))
+				itemStatus += "\n" + overdueStyle.Render(elapsedLine(aw, ctx.timeline))
 			}
 		}
 		if active {
@@ -715,17 +801,9 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	} else {
 		itemStatus = doneStyle.Render(checkmark + " Completed on " + item.finished.Format("Jan 2, 2006"))
 
-		estimated := fmt.Sprintf("Estimated: %dw", item.duration)
-		itemStatus += "\n" + dimStyle.Render(estimated)
-		if useTimeline {
-			aw := item.actualWeeks(ctx.itemStart)
-			var actual string
-			if aw < 1 {
-				actual = "Actual: <1w"
-			} else {
-				actual = fmt.Sprintf("Actual: %dw", aw)
-			}
-			itemStatus += "\n" + dimStyle.Render(actual)
+		itemStatus += "\n" + dimStyle.Render(estimateLine(item, ctx.timeline))
+		if useDates {
+			itemStatus += "\n" + dimStyle.Render(elapsedLine(item.actualWeeks(ctx.itemStart), ctx.timeline))
 		}
 		if active {
 			itemStatus += "\n\n" + dimStyle.Render("-+ change date, shift: by week")
@@ -758,7 +836,9 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	}
 	addSpacer := func() { logical = append(logical, bodyLine{}) }
 
-	addBlock(title)
+	for _, l := range titleLines {
+		logical = append(logical, bodyLine{text: l})
+	}
 	addSpacer()
 	addBlock(desc)
 	if progressBlock != "" {
@@ -776,9 +856,7 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 
 	// Expand each logical line into the display lines it actually occupies once
 	// wrapped at the panel's content width, so long/multiline rows are counted
-	// correctly. contentWidth mirrors detailStyle: Width(w-2) minus horizontal
-	// padding of 2 on each side.
-	contentWidth := max(10, width-6)
+	// correctly.
 	var display []string
 	cursorDisplay := -1
 	for i, ll := range logical {

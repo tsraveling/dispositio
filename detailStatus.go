@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -81,9 +82,9 @@ func velocitySegment(ctx detailContext) string {
 // It is measured from what was open when the week began, not from what is open
 // now: counting tasks still open would lower the target with every task closed,
 // and the pair would read as met before the week's work actually was.
-func weeklyQuota(item *milestone, week, doneThisWeek int) int {
+func weeklyQuota(item *milestone, weeksTotal, week, doneThisWeek int) int {
 	status := item.getTaskStatus()
-	return ceilDiv(status.total-status.done+doneThisWeek, max(1, item.duration-week+1))
+	return ceilDiv(status.total-status.done+doneThisWeek, max(1, weeksTotal-week+1))
 }
 
 // weeks elapsed since the milestone began, counting its first week as 1.
@@ -96,8 +97,16 @@ func weeksInto(itemStart time.Time) int {
 func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
 	vel := velocitySegment(ctx)
 	doneThisWeek := item.tasksCompletedInWeek(now())
+	budget, hasBudget := ctx.weekBudget(item)
 
-	if ctx.timeline != timelineWeeks {
+	// The week budget a milestone is paced against: its duration in weeks
+	// mode, or its points converted at the project's pace in velocity mode.
+	planned := float64(item.duration)
+	if hasBudget {
+		planned = budget
+	}
+
+	if !ctx.dated(item) {
 		c := textStyle
 		if doneThisWeek == 0 {
 			c = dimStyle
@@ -114,17 +123,24 @@ func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
 		status := item.getTaskStatus()
 		left := dimStyle.Render(fmt.Sprintf("%d in %d weeks", status.total-status.done, item.duration))
 		center := dimStyle.Render(fmt.Sprintf("~%d/week", ceilDiv(len(item.tasks), item.duration)))
+		if hasBudget {
+			left = dimStyle.Render(fmt.Sprintf("%d in %.1f weeks", status.total-status.done, budget))
+			center = dimStyle.Render(fmt.Sprintf("~%.1f/week", float64(len(item.tasks))/budget))
+		}
 		return threeColumn(left, center, vel, width)
 	}
 
 	week := weeksInto(ctx.itemStart)
 	weekText := fmt.Sprintf("Week %d/%d", week, item.duration)
+	if hasBudget {
+		weekText = fmt.Sprintf("Week %d/%.1f", week, budget)
+	}
 	left := dimStyle.Render(weekText)
-	if week > item.duration {
+	if float64(week) > planned {
 		left = lipgloss.NewStyle().Foreground(errorColor).Render(weekText)
 	}
 
-	needed := weeklyQuota(item, week, doneThisWeek)
+	needed := weeklyQuota(item, int(math.Ceil(planned)), week, doneThisWeek)
 	pace := fmt.Sprintf("%d/%d", doneThisWeek, needed)
 	center := dimStyle.Render("Tasks done: ") + paceStyle(doneThisWeek, needed).Render(pace)
 

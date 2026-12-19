@@ -10,6 +10,11 @@
 // date. Finishing a milestone early pulls the rest forward; overrunning pushes
 // them back.
 //
+// A project may instead run in velocity mode, where that same suffix is read as
+// a point estimate on the Fibonacci ladder 1/2/3/5/8/13. Dispositio measures
+// points completed per week, pins finished milestones to the time they actually
+// took, and projects the remaining calendar from that pace.
+//
 // Usage:
 //
 //	dispositio             open ./ROADMAP.md, offering to create it

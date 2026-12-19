@@ -50,8 +50,9 @@ type taskStatus struct {
 type timelineMode int
 
 const (
-	timelineWeeks timelineMode = iota // default; not written to file
-	timelineNone                      // durations kept, dates decorative
+	timelineWeeks    timelineMode = iota // default; not written to file
+	timelineNone                         // durations kept, dates decorative
+	timelineVelocity                     // durations are points; dates projected
 	timelineModeCount
 )
 
@@ -163,9 +164,14 @@ func (p *project) isCurrent(idx int) bool {
 // For completed items that ran past their planned duration, the actual weeks
 // taken push subsequent items forward.
 func (p *project) itemStartDate(idx int) time.Time {
-	weekday := p.startDate.Weekday()
-	daysUntilMonday := (int(weekday) - int(time.Monday) + 7) % 7
-	monday := p.startDate.AddDate(0, 0, -daysUntilMonday)
+	monday := p.startMonday()
+	if p.timeline == timelineVelocity {
+		spans, ok := p.velocityLayout()
+		if !ok || idx < 0 || idx >= len(spans) {
+			return monday
+		}
+		return monday.AddDate(0, 0, int(spans[idx].start)*7)
+	}
 	weekRow := 0
 	for i, it := range p.items {
 		if i == idx {
@@ -187,15 +193,20 @@ func (t timelineMode) String() string {
 	switch t {
 	case timelineNone:
 		return "None"
+	case timelineVelocity:
+		return "Velocity"
 	default:
 		return "Weeks"
 	}
 }
 
-// anything but "None" is Weeks.
+// anything unrecognised is Weeks, the mode absent from the file.
 func parseTimelineMode(s string) timelineMode {
-	if strings.EqualFold(strings.TrimSpace(s), "None") {
+	switch v := strings.TrimSpace(s); {
+	case strings.EqualFold(v, "None"):
 		return timelineNone
+	case strings.EqualFold(v, "Velocity"):
+		return timelineVelocity
 	}
 	return timelineWeeks
 }
@@ -411,6 +422,12 @@ func loadProject(fp string) (*project, error) {
 
 	if prj.startDate.IsZero() {
 		prj.startDate = now()
+	}
+
+	// Velocity mode reads duration as points, so the file and the screen would
+	// otherwise disagree about a hand-edited off-ladder estimate.
+	if prj.timeline == timelineVelocity {
+		prj.applyPointLadder()
 	}
 
 	return &prj, nil

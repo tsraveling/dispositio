@@ -60,3 +60,7 @@ When you are ready to mark a milestone as finished, you can hit `c` in the detai
 You will notice that the little character next to the milestone title becomes a checkmark -- this shows that it's complete. The next milestone, "Game Map", switches from a hollow circle to a filled one. This means it is your **current milestone**. The current milestone is always the first milestone not yet completed, and will always be highlighted when you first open Dispositio every day.
 
 
+
+## Velocity Mode
+
+PLACEHOLDER

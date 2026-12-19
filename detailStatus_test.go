@@ -241,7 +241,7 @@ func TestStatusLineGoesGreenOnlyAtQuota(t *testing.T) {
 			it.tasks[i].completedOn = now()
 		}
 		doneThisWeek := it.tasksCompletedInWeek(now())
-		needed := weeklyQuota(it, weeksInto(mustDate(t, "Jun 1 2026")), doneThisWeek)
+		needed := weeklyQuota(it, it.duration, weeksInto(mustDate(t, "Jun 1 2026")), doneThisWeek)
 		green := paceStyle(doneThisWeek, needed).GetForeground() == lipgloss.TerminalColor(doneColor)
 		if green != (closed >= 5) {
 			t.Errorf("%d of 5 closed: green = %v", closed, green)

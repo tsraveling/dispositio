@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -88,12 +87,15 @@ func (m *plannerViewModel) detailPanelWidth() int {
 // the timeline slot and project-wide pace for the milestone at idx.
 func (m *plannerViewModel) detailContextFor(idx int) detailContext {
 	v, ok := m.prj.velocity()
+	pv, pvOK, _ := m.prj.projectVelocity()
 	return detailContext{
-		itemStart:  m.prj.itemStartDate(idx),
-		isCurrent:  m.prj.isCurrent(idx),
-		timeline:   m.prj.timeline,
-		velocity:   v,
-		velocityOK: ok,
+		itemStart:       m.prj.itemStartDate(idx),
+		isCurrent:       m.prj.isCurrent(idx),
+		timeline:        m.prj.timeline,
+		velocity:        v,
+		velocityOK:      ok,
+		pointVelocity:   pv,
+		pointVelocityOK: pvOK,
 	}
 }
 
@@ -135,6 +137,28 @@ func (m *plannerViewModel) insertItemAt(idx int) tea.Cmd {
 	return textinput.Blink
 }
 
+// steps the hovered milestone's estimate. Velocity mode reads duration as
+// points and moves along the Fibonacci ladder; the other modes count weeks and
+// move one at a time, never below one.
+func (m *plannerViewModel) resizeItem(delta int) {
+	if m.onMeta() {
+		return
+	}
+	it := &m.prj.items[m.itemIndex()]
+	was := it.duration
+	switch {
+	case m.prj.timeline == timelineVelocity && delta > 0:
+		it.duration = ladderUp(it.duration)
+	case m.prj.timeline == timelineVelocity:
+		it.duration = ladderDown(it.duration)
+	default:
+		it.duration = max(1, it.duration+delta)
+	}
+	if it.duration != was {
+		m.persist()
+	}
+}
+
 // @region planner:messages -- PLANNER UPDATE()
 
 func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -164,7 +188,11 @@ func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if s, ok := msg.(settingsSavedMsg); ok {
 		m.prj.startDate = s.startDate
+		wasVelocity := m.prj.timeline == timelineVelocity
 		m.prj.timeline = s.timeline
+		if s.timeline == timelineVelocity && !wasVelocity {
+			m.prj.applyPointLadder()
+		}
 		m.persist()
 		return m, nil
 	}
@@ -370,7 +398,7 @@ func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.mode = confirmingDeletion
 				}
 			case "?":
-				m.currentModal = newPlannerHelpModal()
+				m.currentModal = newPlannerHelpModal(m.prj.timeline)
 				return m, nil
 			case "s":
 				m.currentModal = newSettingsModal(&m.prj)
@@ -392,19 +420,9 @@ func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "enter", "right", "l":
 				m.gotoDetail()
 			case "shift+left", "H":
-				if !m.onMeta() {
-					idx := m.itemIndex()
-					if m.prj.items[idx].duration > 1 {
-						m.prj.items[idx].duration--
-						m.persist()
-					}
-				}
+				m.resizeItem(-1)
 			case "shift+right", "L":
-				if !m.onMeta() {
-					idx := m.itemIndex()
-					m.prj.items[idx].duration++
-					m.persist()
-				}
+				m.resizeItem(1)
 			case "ctrl+c", "q":
 				return m, tea.Quit
 			}
@@ -423,11 +441,12 @@ func (m plannerViewModel) plannerView() string {
 	deleteStyle := lipgloss.NewStyle().Foreground(warningColor).Bold(true)
 	nowYear, nowWeek := now().ISOWeek()
 
-	// Use the project start date as the base Monday
+	// Use the project start date as the base Monday. startMonday is the single
+	// anchor for the week axis, shared with itemStartDate and the velocity
+	// layout, so a start date carrying a time of day cannot shift one and not
+	// the others.
 	startDate := m.prj.startDate
-	weekday := startDate.Weekday()
-	daysUntilMonday := (int(weekday) - int(time.Monday) + 7) % 7
-	monday := startDate.AddDate(0, 0, -daysUntilMonday)
+	monday := m.prj.startMonday()
 
 	// Generate the lines for the whole project first.
 	lines := []string{"", ""}
@@ -436,6 +455,14 @@ func (m plannerViewModel) plannerView() string {
 	row := 0     // Row for cursor
 	weekRow := 0 // Row for date calc
 	useTimeline := m.prj.timeline == timelineWeeks
+	useVelocity := m.prj.timeline == timelineVelocity
+
+	// Velocity mode lays the whole project out in one pass up front: a row's
+	// week depends on every milestone before it, pinned dates included.
+	var velRows [][]velocityRow
+	if useVelocity {
+		velRows = m.prj.velocityRows()
+	}
 
 	// Meta item: project title + start date
 	panelWidth := cfg.ww/2 - 4 // account for padding; narrow mode uses full width
@@ -460,11 +487,18 @@ func (m plannerViewModel) plannerView() string {
 			lines = append(lines, dimStyle.Render("e to set project name"))
 		}
 
+		if useVelocity {
+			vl := projectVelocityLine(&m.prj)
+			pad := max(0, (panelWidth-len(vl))/2)
+			lines = append(lines, strings.Repeat(" ", pad)+textStyle.Render(vl))
+		}
+
 		lines = append(lines, "")
 
 		label := "Project started: " + fmtFullDate(startDate)
-		if !useTimeline && !m.onMeta() {
-			// Decorative in None mode
+		if m.prj.timeline == timelineNone && !m.onMeta() {
+			// Decorative in None mode only. Velocity mode hangs its whole week
+			// axis on this date.
 			lines = append(lines, fadeStyle.Render(label))
 		} else {
 			lines = append(lines, style.Render(label))
@@ -491,7 +525,10 @@ func (m plannerViewModel) plannerView() string {
 		isCurrent := m.prj.isCurrent(i)
 		itemStart := monday.AddDate(0, 0, weekRow*7)
 		renderWeeks := it.actualDuration(itemStart)
-		if !useTimeline {
+		if useVelocity {
+			// One row per point, finished or not: the estimate is the shape.
+			renderWeeks = len(velRows[i])
+		} else if !useTimeline {
 			// Planned duration only; dates never stretch or shrink an item.
 			// Finished items collapse to their title row.
 			renderWeeks = it.duration
@@ -529,7 +566,17 @@ func (m plannerViewModel) plannerView() string {
 				leftStyle = normalStyle
 			}
 
-			if !useTimeline {
+			if useVelocity {
+				leftSide = velocityDateColumn(velRows[i][w])
+				if vr := velRows[i][w]; vr.show && !vr.unknown {
+					switch {
+					case vr.newYear:
+						leftStyle = doneStyle
+					case vr.current:
+						leftStyle = highlightedStyle
+					}
+				}
+			} else if !useTimeline {
 				leftSide = ""
 			} else if sameWeekFinish {
 				leftSide = fmt.Sprintf("--+ %7s", "")
@@ -610,6 +657,15 @@ func (m plannerViewModel) plannerView() string {
 		}
 	}
 
+	if useVelocity {
+		lines = append(lines, "")
+		label := "Projected Completion Date: ?"
+		if d, ok := m.prj.projectedCompletion(); ok {
+			label = "Projected Completion Date: " + fmtFullDate(d)
+		}
+		lines = append(lines, dimStyle.Render(label))
+	}
+
 	// Window the lines so the cursor row stays in the viewport.
 	viewHeight := cfg.wh
 	contentHeight := len(lines)
@@ -642,7 +698,8 @@ func (m plannerViewModel) View() string {
 			detailCol = m.detail.View(detailWidth, cfg.wh)
 		} else {
 			var it *milestone
-			ctx := detailContext{timeline: m.prj.timeline}
+			pv, pvOK, _ := m.prj.projectVelocity()
+			ctx := detailContext{timeline: m.prj.timeline, pointVelocity: pv, pointVelocityOK: pvOK}
 			if !m.onMeta() {
 				idx := m.itemIndex()
 				it = &m.prj.items[idx]
@@ -663,4 +720,45 @@ func (m plannerViewModel) View() string {
 
 	paddedPlanner := lipgloss.NewStyle().PaddingLeft(2).Render(plannerStr)
 	return saveErrorView(modalView(m.currentModal, paddedPlanner), m.saveErr)
+}
+
+// @region planner:velocity -- VELOCITY DATE COLUMN + CHROME
+
+// the project-wide pace, inverted into weeks-per-point when the project moves
+// slower than a point a week, where "0.4 points per week" reads worse than
+// "2.5 weeks per point".
+func projectVelocityLine(p *project) string {
+	v, ok, err := p.projectVelocity()
+	if err != nil || !ok {
+		return "Project Velocity: ?"
+	}
+	if v >= 1 {
+		return fmt.Sprintf("Project Velocity: %.1f points per week", v)
+	}
+	return fmt.Sprintf("Project Velocity: %.1f weeks per point", 1/v)
+}
+
+// one row's date column, always 11 columns wide to match timeline mode. A row
+// whose week repeats the row above is blank; a row reaching past its own week
+// gets a "+". The first row of a new year shows the year instead of the week,
+// as timeline mode does, and takes the whole slot, so it gives up its "+"
+// rather than push the row out of line once a year.
+func velocityDateColumn(r velocityRow) string {
+	const width = 11
+	switch {
+	case !r.show:
+		return strings.Repeat(" ", width)
+	case r.unknown:
+		return fmt.Sprintf("%-4s %-5s ", "?", "?")
+	}
+	year, week := r.start.ISOWeek()
+	token := strconv.Itoa(year)
+	if !r.newYear {
+		token = fmt.Sprintf("W%d", week)
+		if r.multi {
+			token += "+"
+		}
+	}
+	date := fmt.Sprintf("%d.%d", int(r.start.Month()), r.start.Day())
+	return fmt.Sprintf("%-4s %-5s ", token, date)
 }

@@ -93,12 +93,16 @@ func TestSettingsModalTogglesTimeline(t *testing.T) {
 		t.Errorf("after l: %v, want None", m.timeline)
 	}
 	m.Update(keyRunes("l"))
+	if m.timeline != timelineVelocity {
+		t.Errorf("after second l: %v, want Velocity", m.timeline)
+	}
+	m.Update(keyRunes("l"))
 	if m.timeline != timelineWeeks {
-		t.Errorf("after second l: %v, want Weeks (wrap)", m.timeline)
+		t.Errorf("after third l: %v, want Weeks (wrap)", m.timeline)
 	}
 	m.Update(keyRunes("h"))
-	if m.timeline != timelineNone {
-		t.Errorf("after h: %v, want None (wrap backwards)", m.timeline)
+	if m.timeline != timelineVelocity {
+		t.Errorf("after h: %v, want Velocity (wrap backwards)", m.timeline)
 	}
 	if !m.startDate.Equal(mustDate(t, "Jun 10 2026")) {
 		t.Errorf("date changed on the timeline row: %v", m.startDate)

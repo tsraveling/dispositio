@@ -31,14 +31,31 @@ type settingsModal struct {
 	startDate time.Time
 	timeline  timelineMode
 	row       settingsRow
+
+	wasVelocity bool // project was already in velocity mode when opened
+	offLadder   bool // some estimate would move if the ladder were applied
 }
 
 func newSettingsModal(p *project) *settingsModal {
-	return &settingsModal{startDate: p.startDate, timeline: p.timeline}
+	return &settingsModal{
+		startDate:   p.startDate,
+		timeline:    p.timeline,
+		wasVelocity: p.timeline == timelineVelocity,
+		offLadder:   p.hasOffLadderEstimates(),
+	}
+}
+
+// true when saving would re-estimate the project onto the point ladder.
+func (m *settingsModal) warnsAboutLadder() bool {
+	return m.timeline == timelineVelocity && !m.wasVelocity && m.offLadder
 }
 
 func (m *settingsModal) Config() modalConfig {
-	return modalConfig{w: 46, h: 9, xOffset: 0, yOffset: 0}
+	h := 9
+	if m.warnsAboutLadder() {
+		h += 2
+	}
+	return modalConfig{w: 46, h: h, xOffset: 0, yOffset: 0}
 }
 
 func (m *settingsModal) Update(msg tea.Msg) (modal, tea.Cmd) {
@@ -110,6 +127,10 @@ func (m *settingsModal) View() string {
 			marker = "> "
 		}
 		fmt.Fprintf(&b, "%s%s\n", marker, style.Render(fmt.Sprintf("%-12s %s", r.label, r.value)))
+	}
+
+	if m.warnsAboutLadder() {
+		b.WriteString("\n" + warningStyle.Render("Estimates will be floored to 1/2/3/5/8/13.") + "\n")
 	}
 
 	b.WriteString("\n" + dimStyle.Render("↑↓ select  ←→ change  enter save  esc cancel"))
