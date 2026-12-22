@@ -657,29 +657,77 @@ func (m plannerViewModel) plannerView() string {
 		}
 	}
 
+	// The projection is the bottom half of the floating chrome. Its leading
+	// blank is the slot the lower rule takes when rows run past the fold.
+	var footer []string
 	if useVelocity {
-		lines = append(lines, "")
 		label := "Projected Completion Date: ?"
 		if d, ok := m.prj.projectedCompletion(); ok {
 			label = "Projected Completion Date: " + fmtFullDate(d)
 		}
-		lines = append(lines, dimStyle.Render(label))
+		footer = []string{"", dimStyle.Render(label)}
 	}
 
-	// Window the lines so the cursor row stays in the viewport.
+	return composePlannerView(lines, footer, itemsStart, cursorRow, panelWidth)
+}
+
+// floats the project chrome: the meta block holds the top of the column and the
+// velocity projection holds the bottom, while the milestone rows scroll between
+// them. Each block ends (header) or starts (footer) with a reserved line that
+// becomes a rule only on an edge where rows are cut off, so engaging a rule
+// never shifts the rows by a line. A project that fits the window is returned
+// whole, and so is one whose scroll region would be too short to read.
+func composePlannerView(lines, footer []string, itemsStart, cursorRow, panelWidth int) string {
+	all := append(append([]string{}, lines...), footer...)
+
 	viewHeight := cfg.wh
-	contentHeight := len(lines)
-	if viewHeight > 0 && contentHeight > viewHeight {
+	if viewHeight <= 0 || len(all) <= viewHeight {
+		return strings.Join(all, "\n") + "\n"
+	}
+
+	header := lines[:itemsStart]
+	body := lines[itemsStart:]
+	scrollHeight := viewHeight - len(header) - len(footer)
+
+	// Too little room between the chrome to be worth pinning: window the whole
+	// column, as the planner did before the chrome floated.
+	if scrollHeight < minScrollRegion {
 		start := max(cursorRow-viewHeight/2, 0)
 		end := start + viewHeight
-		if end > contentHeight {
-			end = contentHeight
+		if end > len(all) {
+			end = len(all)
 			start = end - viewHeight
 		}
-		lines = lines[start:end]
+		return strings.Join(all[start:end], "\n") + "\n"
 	}
 
-	return strings.Join(lines, "\n") + "\n"
+	// Centre the cursor in the scroll region. The meta row sits in the pinned
+	// header, so hovering it shows the list from its top.
+	offset := 0
+	if cursorRow >= itemsStart {
+		offset = max(cursorRow-itemsStart-scrollHeight/2, 0)
+	}
+	offset = max(0, min(offset, len(body)-scrollHeight))
+
+	out := append([]string{}, header...)
+	if offset > 0 {
+		out[len(out)-1] = plannerRule(panelWidth)
+	}
+	out = append(out, body[offset:offset+scrollHeight]...)
+	if len(footer) > 0 {
+		f := append([]string{}, footer...)
+		if offset+scrollHeight < len(body) {
+			f[0] = plannerRule(panelWidth)
+		}
+		out = append(out, f...)
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+// the divider between the pinned chrome and the scrolling milestone rows.
+func plannerRule(width int) string {
+	return dimStyle.Render(strings.Repeat("─", max(1, width)))
 }
 
 // @region planner:view -- PANEL VIEW() (inc side by side vs full layout)

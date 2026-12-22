@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -371,5 +372,118 @@ func TestDetailContextRefreshesOnSave(t *testing.T) {
 	}
 	if m.detail.ctx.velocity != 1 {
 		t.Errorf("velocity = %v, want 1", m.detail.ctx.velocity)
+	}
+}
+
+// @region planner:scrolltests -- FLOATING CHROME
+
+// a project tall enough to overflow any test window
+func tallProject(t *testing.T, n int) *project {
+	t.Helper()
+	p := &project{name: "Tall", startDate: mustDate(t, "Jun 1 2026")}
+	for i := range n {
+		p.items = append(p.items, milestone{title: "item " + strconv.Itoa(i), duration: 2})
+	}
+	return p
+}
+
+// sets both window dimensions for the duration of the test
+func withWindow(t *testing.T, w, h int) {
+	t.Helper()
+	prev := cfg
+	cfg.updateWW(w)
+	cfg.updateWH(h)
+	t.Cleanup(func() { cfg = prev })
+}
+
+const ruleGlyph = "─"
+
+// the pinned meta block stays on screen however far the cursor travels, and
+// the view is exactly as tall as the window
+func TestPlannerFloatingHeader(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 20)
+	m, _ := makePlannerViewModel(tallProject(t, 20))
+	m.cursor = 15
+
+	out := plain(m.plannerView())
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+
+	if len(lines) != cfg.wh {
+		t.Errorf("view is %d lines, want %d:\n%s", len(lines), cfg.wh, out)
+	}
+	if !strings.Contains(out, "TALL") {
+		t.Errorf("want the pinned project title in:\n%s", out)
+	}
+	if !strings.Contains(out, "Project started: ") {
+		t.Errorf("want the pinned start date in:\n%s", out)
+	}
+	if !strings.Contains(out, ruleGlyph) {
+		t.Errorf("want a rule once rows are hidden above:\n%s", out)
+	}
+	if !strings.Contains(out, "item 15") {
+		t.Errorf("want the cursor row in view:\n%s", out)
+	}
+}
+
+// at the top of the list nothing is cut off above, so the reserved line stays
+// blank
+func TestPlannerNoRuleAtTop(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 20)
+	m, _ := makePlannerViewModel(tallProject(t, 20))
+	m.cursor = 0
+
+	out := plain(m.plannerView())
+	if strings.Contains(out, ruleGlyph) {
+		t.Errorf("want no rule with the cursor on meta:\n%s", out)
+	}
+	if !strings.Contains(out, "item 0") {
+		t.Errorf("want the list shown from its top:\n%s", out)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != cfg.wh {
+		t.Errorf("view is %d lines, want %d", len(lines), cfg.wh)
+	}
+}
+
+// a project that fits the window is rendered whole, with no rule and no padding
+func TestPlannerNoRuleWhenContentFits(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 60)
+	m, _ := makePlannerViewModel(projectFixture(t))
+
+	out := plain(m.plannerView())
+	if strings.Contains(out, ruleGlyph) {
+		t.Errorf("want no rule when everything fits:\n%s", out)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) >= cfg.wh {
+		t.Errorf("view is %d lines, want fewer than %d", len(lines), cfg.wh)
+	}
+}
+
+// below the minimum scroll region the chrome stops floating and the whole
+// column windows, as it did before
+func TestPlannerShortTerminalFallback(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 10)
+	m, _ := makePlannerViewModel(tallProject(t, 20))
+	m.cursor = 15
+
+	out := plain(m.plannerView())
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+
+	if len(lines) != cfg.wh {
+		t.Errorf("view is %d lines, want %d:\n%s", len(lines), cfg.wh, out)
+	}
+	if strings.Contains(out, ruleGlyph) {
+		t.Errorf("want no rule in the fallback layout:\n%s", out)
+	}
+	if strings.Contains(out, "TALL") {
+		t.Errorf("the title should scroll away in the fallback layout:\n%s", out)
+	}
+	if !strings.Contains(out, "item 15") {
+		t.Errorf("want the cursor row in view:\n%s", out)
 	}
 }

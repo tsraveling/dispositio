@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -259,5 +260,101 @@ func TestVelocityModeFileRoundTrip(t *testing.T) {
 	}
 	if back.items[0].duration != 5 || back.items[1].duration != 1 {
 		t.Errorf("durations = %d, %d, want 5, 1", back.items[0].duration, back.items[1].duration)
+	}
+}
+
+// @region plannerVelocity:floating -- PINNED PROJECTION
+
+// a velocity project tall enough to overflow any test window
+func tallVelProject(t *testing.T, n int) *project {
+	t.Helper()
+	items := make([]milestone, 0, n)
+	for i := range n {
+		items = append(items, milestone{title: "item " + strconv.Itoa(i), duration: 3})
+	}
+	return velProject(t, items...)
+}
+
+// the projection holds the bottom of the column, with a rule above it while
+// rows run past the fold
+func TestPlannerVelocityFloatingFooter(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 24)
+	m, _ := makePlannerViewModel(tallVelProject(t, 20))
+	m.cursor = 1
+
+	out := plain(m.plannerView())
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+
+	if len(lines) != cfg.wh {
+		t.Fatalf("view is %d lines, want %d:\n%s", len(lines), cfg.wh, out)
+	}
+	if !strings.Contains(lines[len(lines)-1], "Projected Completion Date: ") {
+		t.Errorf("want the projection on the last line, got %q:\n%s", lines[len(lines)-1], out)
+	}
+	if !strings.Contains(lines[len(lines)-2], "─") {
+		t.Errorf("want a rule above the projection, got %q:\n%s", lines[len(lines)-2], out)
+	}
+	if !strings.Contains(out, "Project Velocity: ") {
+		t.Errorf("want the pinned pace line in:\n%s", out)
+	}
+	if got := countRuleLines(lines); got != 1 {
+		t.Errorf("want only the lower rule at the top of the list, got %d:\n%s", got, out)
+	}
+}
+
+// at the end of the list nothing is cut off below, so the footer's reserved
+// line stays blank
+func TestPlannerVelocityNoFooterRuleAtEnd(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 24)
+	m, _ := makePlannerViewModel(tallVelProject(t, 20))
+	m.cursor = len(m.prj.items)
+
+	out := plain(m.plannerView())
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+
+	if len(lines) != cfg.wh {
+		t.Fatalf("view is %d lines, want %d:\n%s", len(lines), cfg.wh, out)
+	}
+	if !strings.Contains(lines[len(lines)-1], "Projected Completion Date: ") {
+		t.Errorf("want the projection on the last line, got %q:\n%s", lines[len(lines)-1], out)
+	}
+	if strings.TrimSpace(lines[len(lines)-2]) != "" {
+		t.Errorf("want a blank slot above the projection, got %q:\n%s", lines[len(lines)-2], out)
+	}
+	if got := countRuleLines(lines); got != 1 {
+		t.Errorf("want only the upper rule, got %d rule lines:\n%s", got, out)
+	}
+}
+
+// how many of the view's lines are a chrome divider
+func countRuleLines(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.Contains(l, "─") {
+			n++
+		}
+	}
+	return n
+}
+
+// a velocity project that fits keeps the projection flowing after the last row
+func TestPlannerVelocityFooterFlowsWhenContentFits(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 60)
+	m, _ := makePlannerViewModel(velProject(t, milestone{title: "open", duration: 3}))
+
+	out := plain(m.plannerView())
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+
+	if strings.Contains(out, "─") {
+		t.Errorf("want no rule when everything fits:\n%s", out)
+	}
+	if len(lines) >= cfg.wh {
+		t.Errorf("view is %d lines, want fewer than %d", len(lines), cfg.wh)
+	}
+	if !strings.Contains(lines[len(lines)-1], "Projected Completion Date: ") {
+		t.Errorf("want the projection last, got %q:\n%s", lines[len(lines)-1], out)
 	}
 }
