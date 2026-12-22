@@ -308,13 +308,20 @@ func TestPlannerViewTimelineNone(t *testing.T) {
 	m.cursor = 2
 	out := plain(m.plannerView())
 
-	if strings.Contains(out, "W2") || strings.Contains(out, "1.5") {
-		t.Errorf("timeline column rendered in None mode:\n%s", out)
+	// Every milestone row starts at the title; None mode has no week axis.
+	// The header's own "Began 1.5.26" stamp is not part of that axis.
+	for _, l := range strings.Split(out, "\n") {
+		if !strings.ContainsAny(l, "◯⬤✓") {
+			continue
+		}
+		if !strings.HasPrefix(l, "◯") && !strings.HasPrefix(l, "⬤") && !strings.HasPrefix(l, "✓") {
+			t.Errorf("timeline column rendered in None mode on %q:\n%s", l, out)
+		}
 	}
 	if strings.Contains(out, "⚠") {
 		t.Errorf("overdue mark rendered in None mode:\n%s", out)
 	}
-	if !strings.Contains(out, "Project started: Mon, Jan 5, 2026") {
+	if !strings.Contains(out, "Began 1.5.26") {
 		t.Errorf("start date line missing:\n%s", out)
 	}
 	if !strings.Contains(out, "first (6.8)") {
@@ -415,7 +422,7 @@ func TestPlannerFloatingHeader(t *testing.T) {
 	if !strings.Contains(out, "TALL") {
 		t.Errorf("want the pinned project title in:\n%s", out)
 	}
-	if !strings.Contains(out, "Project started: ") {
+	if !strings.Contains(out, "Began 6.1.26") {
 		t.Errorf("want the pinned start date in:\n%s", out)
 	}
 	if !strings.Contains(out, ruleGlyph) {
@@ -460,30 +467,5 @@ func TestPlannerNoRuleWhenContentFits(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	if len(lines) >= cfg.wh {
 		t.Errorf("view is %d lines, want fewer than %d", len(lines), cfg.wh)
-	}
-}
-
-// below the minimum scroll region the chrome stops floating and the whole
-// column windows, as it did before
-func TestPlannerShortTerminalFallback(t *testing.T) {
-	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
-	withWindow(t, 100, 10)
-	m, _ := makePlannerViewModel(tallProject(t, 20))
-	m.cursor = 15
-
-	out := plain(m.plannerView())
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-
-	if len(lines) != cfg.wh {
-		t.Errorf("view is %d lines, want %d:\n%s", len(lines), cfg.wh, out)
-	}
-	if strings.Contains(out, ruleGlyph) {
-		t.Errorf("want no rule in the fallback layout:\n%s", out)
-	}
-	if strings.Contains(out, "TALL") {
-		t.Errorf("the title should scroll away in the fallback layout:\n%s", out)
-	}
-	if !strings.Contains(out, "item 15") {
-		t.Errorf("want the cursor row in view:\n%s", out)
 	}
 }

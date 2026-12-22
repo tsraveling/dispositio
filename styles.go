@@ -44,6 +44,11 @@ func fmtFullDate(d time.Time) string {
 	return d.Format("Mon, Jan 2, 2006")
 }
 
+// the compact M.D.YY stamp, matching the planner's week-axis date column
+func fmtShortDate(d time.Time) string {
+	return d.Format("1.2.06")
+}
+
 func detailStyle(w, h int, active bool) lipgloss.Style {
 	borderColor := dimColor
 	if active {

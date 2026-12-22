@@ -470,9 +470,7 @@ func (m plannerViewModel) plannerView() string {
 		panelWidth = cfg.ww - 4
 	}
 	{
-		style := normalStyle
 		if m.onMeta() {
-			style = selectedStyle
 			cursorRow = len(lines)
 		}
 
@@ -493,22 +491,20 @@ func (m plannerViewModel) plannerView() string {
 			lines = append(lines, strings.Repeat(" ", pad)+textStyle.Render(vl))
 		}
 
-		lines = append(lines, "")
+		// Decorative in None mode. Velocity mode hangs its whole week axis on
+		// this date.
+		label := "Began " + fmtShortDate(startDate)
+		pad := max(0, (panelWidth-len(label))/2)
+		lines = append(lines, strings.Repeat(" ", pad)+dimStyle.Render(label))
 
-		label := "Project started: " + fmtFullDate(startDate)
-		if m.prj.timeline == timelineNone && !m.onMeta() {
-			// Decorative in None mode only. Velocity mode hangs its whole week
-			// axis on this date.
-			lines = append(lines, fadeStyle.Render(label))
-		} else {
-			lines = append(lines, style.Render(label))
-		}
+		// The header's last line is the slot composePlannerView turns into a
+		// rule. The meta hint shares it: hovering meta pins the list to its
+		// top, so the two can never want the slot at once.
 		if m.isHoveringMeta() {
 			lines = append(lines, dimStyle.Render("s: project settings"))
 		} else {
 			lines = append(lines, "")
 		}
-		lines = append(lines, "")
 	}
 	itemsStart := len(lines) // line index where items begin
 

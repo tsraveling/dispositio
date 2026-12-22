@@ -358,3 +358,29 @@ func TestPlannerVelocityFooterFlowsWhenContentFits(t *testing.T) {
 		t.Errorf("want the projection last, got %q:\n%s", lines[len(lines)-1], out)
 	}
 }
+
+// Below the minimum scroll region the chrome stops floating and the whole
+// column windows, as it did before. The trimmed header only leaves that
+// little room once the velocity footer takes its two lines as well.
+func TestPlannerVelocityShortTerminalFallback(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 8 2026"))()
+	withWindow(t, 100, 10)
+	m, _ := makePlannerViewModel(tallVelProject(t, 20))
+	m.cursor = 15
+
+	out := plain(m.plannerView())
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+
+	if len(lines) != cfg.wh {
+		t.Fatalf("view is %d lines, want %d:\n%s", len(lines), cfg.wh, out)
+	}
+	if countRuleLines(lines) != 0 {
+		t.Errorf("want no rule in the fallback layout:\n%s", out)
+	}
+	if strings.Contains(out, "Began ") {
+		t.Errorf("the header should scroll away in the fallback layout:\n%s", out)
+	}
+	if !strings.Contains(out, "item 15") {
+		t.Errorf("want the cursor row in view:\n%s", out)
+	}
+}
