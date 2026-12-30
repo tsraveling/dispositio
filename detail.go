@@ -19,6 +19,8 @@ import (
 
 type detailCloseMsg struct{}
 type detailHelpMsg struct{}
+type detailTargetMsg struct{}
+type detailTargetSummaryMsg struct{}
 type detailSaveMsg struct{}
 type detailItemCompletedMsg struct{}
 type detailItemUncompletedMsg struct{}
@@ -51,6 +53,11 @@ type detailContext struct {
 	// only to turn a milestone's point estimate into calendar weeks.
 	pointVelocity   float64
 	pointVelocityOK bool
+
+	// the milestone's target status cell, already styled. Empty when the
+	// milestone carries no target. Computed by the planner, which can see
+	// across milestones; the pane only places it.
+	targetStatus string
 }
 
 // the milestone's size translated into weeks at the project's measured pace.
@@ -392,6 +399,10 @@ func (d detailViewModel) Update(msg tea.Msg) (detailViewModel, tea.Cmd) {
 				return d, tea.Quit
 			case "?":
 				return d, func() tea.Msg { return detailHelpMsg{} }
+			case "t":
+				return d, func() tea.Msg { return detailTargetMsg{} }
+			case "T":
+				return d, func() tea.Msg { return detailTargetSummaryMsg{} }
 			case "esc":
 				return d, func() tea.Msg { return detailCloseMsg{} }
 			case "left", "h":
@@ -839,6 +850,9 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	for _, l := range titleLines {
 		logical = append(logical, bodyLine{text: l})
 	}
+	if tl := targetLine(item, ctx, contentWidth); tl != "" {
+		logical = append(logical, bodyLine{text: tl})
+	}
 	addSpacer()
 	addBlock(desc)
 	if progressBlock != "" {
@@ -884,6 +898,16 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	}
 
 	return strings.Join(display, "\n")
+}
+
+// the target row under the title: the date flush left, its status flush right.
+// Empty when the milestone has no target, so no blank is reserved for one.
+func targetLine(item *milestone, ctx detailContext, contentWidth int) string {
+	if item.target.IsZero() {
+		return ""
+	}
+	left := targetStyle.Render(targetGlyph + " " + fmtTargetLongDate(item.target))
+	return threeColumn(left, "", ctx.targetStatus, contentWidth)
 }
 
 func (d *detailViewModel) View(w, h int) string {

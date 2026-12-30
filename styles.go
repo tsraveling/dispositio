@@ -17,6 +17,9 @@ const (
 // Good checkmark characters: ✓ ✔ ☑ ▣ ◉ ● ■
 const checkmark = "✔"
 
+// marks a milestone carrying a target date
+const targetGlyph = "◎"
+
 var (
 	primaryColor   = lipgloss.Color("206")
 	secondaryColor = lipgloss.Color("174") // light gray
@@ -29,6 +32,7 @@ var (
 	logColor       = lipgloss.Color("#888888") // medium gray
 	doneColor      = lipgloss.Color("118")     // green
 	coolGreenColor = lipgloss.Color("#29a595") // cool blue-green
+	targetColor    = lipgloss.Color("#e08a30") // orange
 
 	doneStyle        = lipgloss.NewStyle().Foreground(doneColor).Italic(true)
 	dimStyle         = lipgloss.NewStyle().Foreground(dimColor)
@@ -38,6 +42,7 @@ var (
 	primaryStyle     = lipgloss.NewStyle().Foreground(primaryColor)
 	highlightedStyle = lipgloss.NewStyle().Foreground(highlightColor).Bold(true)
 	titleStyle       = lipgloss.NewStyle().Bold(true).Foreground(primaryColor)
+	targetStyle      = lipgloss.NewStyle().Foreground(targetColor)
 )
 
 func fmtFullDate(d time.Time) string {
@@ -47,6 +52,24 @@ func fmtFullDate(d time.Time) string {
 // the compact M.D.YY stamp, matching the planner's week-axis date column
 func fmtShortDate(d time.Time) string {
 	return d.Format("1.2.06")
+}
+
+// a target's compact stamp. The year is dropped while it matches the current
+// one, so the common case reads as a day in the months ahead rather than a
+// full date.
+func fmtTargetDate(d time.Time) string {
+	if d.Year() == now().Year() {
+		return d.Format("1.2")
+	}
+	return d.Format("1.2.06")
+}
+
+// a target's long stamp, following fmtTargetDate's rule about the year.
+func fmtTargetLongDate(d time.Time) string {
+	if d.Year() == now().Year() {
+		return d.Format("Jan 2")
+	}
+	return d.Format("Jan 2, 2006")
 }
 
 func detailStyle(w, h int, active bool) lipgloss.Style {

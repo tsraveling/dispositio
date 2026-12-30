@@ -25,6 +25,7 @@ type milestone struct {
 	description string
 	tasks       []task
 	finished    time.Time
+	target      time.Time // zero unless a target date is set
 }
 
 type task struct {
@@ -345,6 +346,11 @@ func parseItems(lines []string) []milestone {
 							cur.finished = t
 						}
 					}
+					if v, ok := meta["Target"]; ok {
+						if t, err := readDate(v); err == nil {
+							cur.target = t
+						}
+					}
 					i += consumed
 				}
 			}
@@ -493,9 +499,18 @@ func renderProject(p project) string {
 			b.WriteString("# " + it.title + "\n")
 		}
 
-		if !it.finished.IsZero() {
-			meta := map[string]string{"Finished": writeDate(it.finished)}
-			b.WriteString(writeCodeBlock([]string{"Finished"}, meta))
+		if !it.finished.IsZero() || !it.target.IsZero() {
+			meta := make(map[string]string)
+			var keys []string
+			if !it.finished.IsZero() {
+				keys = append(keys, "Finished")
+				meta["Finished"] = writeDate(it.finished)
+			}
+			if !it.target.IsZero() {
+				keys = append(keys, "Target")
+				meta["Target"] = writeDate(it.target)
+			}
+			b.WriteString(writeCodeBlock(keys, meta))
 		}
 
 		if it.description != "" {

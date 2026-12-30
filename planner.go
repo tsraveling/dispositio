@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -30,6 +31,7 @@ type plannerViewModel struct {
 	preEditTitle string // original title before editing, for esc revert
 	isNewItem    bool   // true when editing a newly added item (delete on esc)
 	currentModal modal
+	targetIdx    int   // milestone the open target modal edits; -1 when none
 	saveErr      error // last save failure, surfaced in the view until the next save
 }
 
@@ -58,7 +60,7 @@ func makePlannerViewModel(p *project) (plannerViewModel, tea.Cmd) {
 	ti.CharLimit = 0
 
 	// Copy project into value mode so we can mutate it bubbletea-style
-	m := plannerViewModel{prj: *p, input: ti, mode: normal}
+	m := plannerViewModel{prj: *p, input: ti, mode: normal, targetIdx: -1}
 
 	// Start cursor on the current item (first non-completed),
 	// or the last item if everything is completed.
@@ -88,6 +90,7 @@ func (m *plannerViewModel) detailPanelWidth() int {
 func (m *plannerViewModel) detailContextFor(idx int) detailContext {
 	v, ok := m.prj.velocity()
 	pv, pvOK, _ := m.prj.projectVelocity()
+	status, _ := m.prj.targetStatus(idx)
 	return detailContext{
 		itemStart:       m.prj.itemStartDate(idx),
 		isCurrent:       m.prj.isCurrent(idx),
@@ -96,6 +99,7 @@ func (m *plannerViewModel) detailContextFor(idx int) detailContext {
 		velocityOK:      ok,
 		pointVelocity:   pv,
 		pointVelocityOK: pvOK,
+		targetStatus:    status,
 	}
 }
 
@@ -105,6 +109,16 @@ func (m *plannerViewModel) refreshDetailContext() {
 	if m.detail != nil && !m.onMeta() {
 		m.detail.ctx = m.detailContextFor(m.itemIndex())
 	}
+}
+
+// opens the target modal against the milestone at idx, remembering which one
+// the result applies to: the cursor may be elsewhere by the time it returns.
+func (m *plannerViewModel) openTargetModal(idx int) {
+	if idx < 0 || idx >= len(m.prj.items) {
+		return
+	}
+	m.targetIdx = idx
+	m.currentModal = newDateModal("MILESTONE TARGET", m.prj.defaultTarget(idx), true)
 }
 
 func (m *plannerViewModel) gotoDetail() {
@@ -179,6 +193,27 @@ func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if _, ok := msg.(detailCloseMsg); ok {
 		m.detail = nil
+		return m, nil
+	}
+	if _, ok := msg.(detailTargetMsg); ok {
+		m.openTargetModal(m.itemIndex())
+		return m, nil
+	}
+	if _, ok := msg.(detailTargetSummaryMsg); ok {
+		m.currentModal = newTargetSummaryModal(&m.prj)
+		return m, nil
+	}
+	if d, ok := msg.(dateChosenMsg); ok {
+		if m.targetIdx >= 0 && m.targetIdx < len(m.prj.items) {
+			if d.cleared {
+				m.prj.items[m.targetIdx].target = time.Time{}
+			} else {
+				m.prj.items[m.targetIdx].target = d.date
+			}
+			m.persist()
+			m.refreshDetailContext()
+		}
+		m.targetIdx = -1
 		return m, nil
 	}
 	if _, ok := msg.(detailSaveMsg); ok {
@@ -402,6 +437,14 @@ func (m plannerViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			case "s":
 				m.currentModal = newSettingsModal(&m.prj)
+				return m, nil
+			case "t":
+				if !m.onMeta() {
+					m.openTargetModal(m.itemIndex())
+				}
+				return m, nil
+			case "T":
+				m.currentModal = newTargetSummaryModal(&m.prj)
 				return m, nil
 			case "shift+up", "K":
 				idx := m.itemIndex()
@@ -636,7 +679,9 @@ func (m plannerViewModel) plannerView() string {
 					}
 
 					// Add the title
-					rightSide = rightStyle.Render(symbol+"  "+it.title) + subtaskStr + dateStr
+					head := rightStyle.Render(symbol + "  " + it.title)
+					tail := subtaskStr + dateStr
+					rightSide = head + targetSegment(&it, lipgloss.Width(leftSide)+lipgloss.Width(head)+lipgloss.Width(tail), panelWidth) + tail
 				}
 			} else if overdue {
 				rightSide = rightStyle.Render("⚠")
@@ -764,6 +809,20 @@ func (m plannerViewModel) View() string {
 
 	paddedPlanner := lipgloss.NewStyle().PaddingLeft(2).Render(plannerStr)
 	return saveErrorView(modalView(m.currentModal, paddedPlanner), m.saveErr)
+}
+
+// the target marker that sits between a milestone's title and its task count.
+// The date is dropped when the row cannot hold it, so a long title loses the
+// date rather than wrapping the row; the glyph itself always survives.
+func targetSegment(it *milestone, usedWidth, panelWidth int) string {
+	if it.target.IsZero() {
+		return ""
+	}
+	full := " " + targetGlyph + fmtTargetDate(it.target)
+	if usedWidth+lipgloss.Width(full) <= panelWidth {
+		return targetStyle.Render(full)
+	}
+	return targetStyle.Render(" " + targetGlyph)
 }
 
 // @region planner:velocity -- VELOCITY DATE COLUMN + CHROME

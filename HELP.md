@@ -64,3 +64,7 @@ You will notice that the little character next to the milestone title becomes a 
 ## Velocity Mode
 
 PLACEHOLDER
+
+## Milestone Targets
+
+PLACEHOLDER
