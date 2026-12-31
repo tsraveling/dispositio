@@ -812,8 +812,10 @@ func (m plannerViewModel) View() string {
 }
 
 // the target marker that sits between a milestone's title and its task count.
-// The date is dropped when the row cannot hold it, so a long title loses the
-// date rather than wrapping the row; the glyph itself always survives.
+// A row too narrow for the date gives it up and keeps the bare glyph. The
+// glyph goes only when the row fits without it and would wrap with it: the
+// panel wraps anything wider than itself, so a row already past that edge
+// wraps either way and may as well carry the marker.
 func targetSegment(it *milestone, usedWidth, panelWidth int) string {
 	if it.target.IsZero() {
 		return ""
@@ -822,7 +824,11 @@ func targetSegment(it *milestone, usedWidth, panelWidth int) string {
 	if usedWidth+lipgloss.Width(full) <= panelWidth {
 		return targetStyle.Render(full)
 	}
-	return targetStyle.Render(" " + targetGlyph)
+	bare := " " + targetGlyph
+	if usedWidth <= panelWidth && usedWidth+lipgloss.Width(bare) > panelWidth {
+		return ""
+	}
+	return targetStyle.Render(bare)
 }
 
 // @region planner:velocity -- VELOCITY DATE COLUMN + CHROME

@@ -42,17 +42,17 @@ func (p *project) targetStatus(idx int) (string, bool) {
 		}
 		return weeksOffStatus(end, it.target), true
 	case timelineVelocity:
-		// A target already reached has no weeks left to spread points over, so
-		// the pair would divide by nothing. Fall back to plain days, and call
-		// the day it falls due late rather than neutral: the points are still
-		// open.
-		switch d := daysBetween(now(), it.target); {
+		// A target already reached falls back to plain days. Due today reads
+		// late here rather than neutral, unlike the other modes: the points
+		// are still open.
+		d := daysUntil(it.target)
+		switch {
 		case d == 0:
 			return targetBehindStyle.Render("Today"), true
 		case d < 0:
 			return dayDiffStatus(now(), it.target, false), true
 		}
-		return p.velocityPairStatus(idx), true
+		return p.velocityPairStatus(idx, d), true
 	default:
 		return dayDiffStatus(now(), it.target, false), true
 	}
@@ -62,37 +62,54 @@ func (p *project) targetStatus(idx int) (string, bool) {
 // every finished milestone. from is the finish date, or today while the work
 // is still open.
 func dayDiffStatus(from, target time.Time, finished bool) string {
-	days := daysBetween(from, target)
+	days := daysBetween(civilDate(from), civilDate(target))
+	text, style := dayDiffCell(days, finished)
+	return style.Render(text)
+}
+
+// the day-count cell's words and its verdict, kept apart from rendering so a
+// test can assert the verdict: lipgloss drops colour outside a terminal.
+func dayDiffCell(days int, finished bool) (string, lipgloss.Style) {
 	prefix := ""
 	if finished {
 		prefix = checkmark + " "
 	}
 	switch {
+	case days > 0 && finished:
+		return fmt.Sprintf("%s%dd early", prefix, days), targetAheadStyle
 	case days > 0:
-		if finished {
-			return targetAheadStyle.Render(fmt.Sprintf("%s%dd early", prefix, days))
-		}
-		return textStyle.Render(fmt.Sprintf("%dd", days))
+		return fmt.Sprintf("%dd", days), textStyle
 	case days < 0:
-		return targetBehindStyle.Render(fmt.Sprintf("%s%dd late", prefix, -days))
+		return fmt.Sprintf("%s%dd late", prefix, -days), targetBehindStyle
 	case finished:
-		return targetAheadStyle.Render(prefix + "On time")
+		return prefix + "On time", targetAheadStyle
 	default:
-		return textStyle.Render("Today")
+		return "Today", textStyle
 	}
 }
 
 // weeks between the milestone's projected last week and the target's week.
 func weeksOffStatus(projectedEnd, target time.Time) string {
 	delta := daysBetween(weekStart(target), weekStart(projectedEnd)) / 7
+	text, style := weeksOffCell(delta)
+	return style.Render(text)
+}
+
+// a positive delta means the projection lands past the target.
+func weeksOffCell(delta int) (string, lipgloss.Style) {
 	switch {
 	case delta > 0:
-		return targetBehindStyle.Render(fmt.Sprintf("%dw behind", delta))
+		return fmt.Sprintf("%dw behind", delta), targetBehindStyle
 	case delta < 0:
-		return targetAheadStyle.Render(fmt.Sprintf("%dw ahead", -delta))
+		return fmt.Sprintf("%dw ahead", -delta), targetAheadStyle
 	default:
-		return textStyle.Render("On track")
+		return "On track", textStyle
 	}
+}
+
+// whole days from today to target, negative once the target is past.
+func daysUntil(target time.Time) int {
+	return daysBetween(civilDate(now()), civilDate(target))
 }
 
 // open points between the current milestone and the one at idx, inclusive.
@@ -114,8 +131,10 @@ func (p *project) pointDistance(idx int) int {
 
 // the req/cur pair. Only the cur half carries a verdict; req is what the plan
 // demands and is not itself good or bad.
-func (p *project) velocityPairStatus(idx int) string {
-	weeks := float64(daysBetween(now(), p.items[idx].target)) / 7
+// days must be the same reading that cleared the caller's guard: a second
+// clock read could land past midnight and divide by zero.
+func (p *project) velocityPairStatus(idx, days int) string {
+	weeks := float64(days) / 7
 	req := float64(p.pointDistance(idx)) / weeks
 
 	cur, ok, err := p.projectVelocity()
@@ -123,21 +142,26 @@ func (p *project) velocityPairStatus(idx int) string {
 		return textStyle.Render(fmt.Sprintf("req %.1fΔp | ", req)) + dimStyle.Render("cur ?Δp")
 	}
 
-	style := textStyle
-	switch {
-	case cur-req >= 0.1:
-		style = targetAheadStyle
-	case cur-req <= -0.1:
-		style = targetBehindStyle
-	}
 	return textStyle.Render(fmt.Sprintf("req %.1fΔp | ", req)) +
-		style.Render(fmt.Sprintf("cur %.1fΔp", cur))
+		velocityBandStyle(cur, req).Render(fmt.Sprintf("cur %.1fΔp", cur))
 }
 
-// the last day the planner currently draws the milestone at idx reaching. It
-// is the milestone's own overrun that stretches it, not just the estimate, so
-// a milestone already running late projects past its planned end rather than
-// holding a date it cannot make.
+// the verdict on the cur half of the pair, judged on the two numbers as the
+// pair displays them. A raw difference of exactly 0.1 lands either side of the
+// line depending on binary rounding.
+func velocityBandStyle(cur, req float64) lipgloss.Style {
+	switch d := math.Round(cur*10) - math.Round(req*10); {
+	case d >= 1:
+		return targetAheadStyle
+	case d <= -1:
+		return targetBehindStyle
+	default:
+		return textStyle
+	}
+}
+
+// the last day the planner currently draws the milestone at idx reaching. An
+// overrun stretches it past the estimate.
 //
 // False in no-timeline mode, which projects nothing, and in velocity mode
 // before anything has finished and set a pace.
@@ -148,7 +172,17 @@ func (p *project) projectedEnd(idx int) (time.Time, bool) {
 	switch p.timeline {
 	case timelineWeeks:
 		start := p.itemStartDate(idx)
-		return start.AddDate(0, 0, p.items[idx].actualDuration(start)*7-1), true
+		it := &p.items[idx]
+		// A finished milestone stops at the week it landed in, which is the
+		// count the planner draws. An open one runs to the later of its
+		// planned last week and the week it is actually in: actualDuration
+		// counts whole elapsed spans, so on the Monday that opens a week it
+		// reports the week before and the end would land in the past.
+		weeks := it.weeksRendered(start)
+		if !it.isFinished() {
+			weeks = max(it.duration, weeksInto(start))
+		}
+		return start.AddDate(0, 0, weeks*7-1), true
 	case timelineVelocity:
 		spans, ok := p.velocityLayout()
 		if !ok {

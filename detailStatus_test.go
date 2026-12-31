@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -250,5 +251,107 @@ func TestStatusLineGoesGreenOnlyAtQuota(t *testing.T) {
 			it.tasks[i].completed = false
 			it.tasks[i].completedOn = time.Time{}
 		}
+	}
+}
+
+// Both halves of the upcoming-milestone line pace the same work. Counting
+// remaining tasks on the left while dividing the total on the right made the
+// pair contradict itself: "6 in 2 weeks" beside "~5/week".
+func TestStatusLineFuturePacesRemainingWork(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 1 2026"))()
+
+	tests := []struct {
+		name        string
+		total, done int
+		left, rate  string
+	}{
+		{"nothing done yet", 10, 0, "10 in 2 weeks", "~5/week"},
+		{"some already ticked off", 10, 4, "6 in 2 weeks", "~3/week"},
+		{"nearly all done", 10, 9, "1 in 2 weeks", "~1/week"},
+		{"all done", 10, 10, "0 in 2 weeks", "~0/week"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			it := &milestone{title: "M", duration: 2}
+			for i := range tt.total {
+				if i < tt.done {
+					it.tasks = append(it.tasks, dated(t, fmt.Sprintf("t%d", i), "May 4 2026"))
+					continue
+				}
+				it.tasks = append(it.tasks, task{title: fmt.Sprintf("t%d", i)})
+			}
+
+			got := statusFor(t, it, "Jul 6 2026", timelineWeeks)
+			for _, want := range []string{tt.left, tt.rate} {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in:\n%q", want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestStatusLineFutureVelocityPacesRemainingWork(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 1 2026"))()
+
+	it := &milestone{title: "M", duration: 2}
+	for i := range 10 {
+		if i < 4 {
+			it.tasks = append(it.tasks, dated(t, fmt.Sprintf("t%d", i), "May 4 2026"))
+			continue
+		}
+		it.tasks = append(it.tasks, task{title: fmt.Sprintf("t%d", i)})
+	}
+
+	// 2 points at 0.5 points per week is a 4-week budget.
+	ctx := detailContext{
+		itemStart:       mustDate(t, "Jul 6 2026"),
+		isCurrent:       true,
+		timeline:        timelineVelocity,
+		pointVelocity:   0.5,
+		pointVelocityOK: true,
+	}
+	got := plain(milestoneStatusLine(it, ctx, 80))
+
+	// 6 remaining over 4.0 weeks, not 10 over 4.0.
+	for _, want := range []string{"6 in 4.0 weeks", "~1.5/week"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%q", want, got)
+		}
+	}
+	if strings.Contains(got, "~2.5/week") {
+		t.Errorf("the rate still divides the total:\n%q", got)
+	}
+}
+
+// A fast project can round a small milestone's budget down to nothing. The
+// due date then ran a day before the milestone's own start, and the pane
+// called it past due.
+func TestDueDateNeverPrecedesTheStart(t *testing.T) {
+	defer stubNow(t, mustDate(t, "Jun 1 2026"))()
+
+	start := mustDate(t, "Jun 1 2026")
+	it := &milestone{title: "M", duration: 1, tasks: []task{{title: "a"}}}
+	ctx := detailContext{
+		itemStart:       start,
+		timeline:        timelineVelocity,
+		pointVelocity:   21, // 1 point is 0.048 weeks, which rounds to no days
+		pointVelocityOK: true,
+	}
+
+	budget, ok := ctx.weekBudget(it)
+	if !ok {
+		t.Fatal("weekBudget = false")
+	}
+	if days := int(math.Round(budget * 7)); days != 0 {
+		t.Fatalf("the budget is %d days, so this no longer covers the case", days)
+	}
+
+	got := plain(getBody(it, nil, 80, 40, ctx))
+	if !strings.Contains(got, "Due: "+fmtFullDate(start)) {
+		t.Errorf("want a due date of %s in:\n%s", fmtFullDate(start), got)
+	}
+	if strings.Contains(got, fmtFullDate(start.AddDate(0, 0, -1))) {
+		t.Errorf("the due date precedes the milestone's start:\n%s", got)
 	}
 }

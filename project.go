@@ -109,14 +109,19 @@ func (i *milestone) getTaskStatus() taskStatus {
 	return taskStatus{total: len(i.tasks), done: done}
 }
 
-// weeks from itemStart to the item's end (finished date, or now if
-// still in progress).
+// weeks from itemStart to the item's end (finished date, or today if still in
+// progress). Both ends are reduced to calendar dates, so the count turns over
+// at local midnight.
+//
+// Whole elapsed spans, so the Monday that opens a week still counts as the
+// week before. weeksInto counts the same stretch as the week you are in. See
+// ANVIL.md: the two disagree every Monday.
 func (i *milestone) actualWeeks(itemStart time.Time) int {
 	end := i.finished
 	if end.IsZero() {
 		end = now()
 	}
-	days := int(end.Sub(itemStart).Hours() / 24)
+	days := daysBetween(civilDate(itemStart), civilDate(end))
 	weeks := days / 7
 	if days%7 > 0 {
 		weeks++
@@ -137,7 +142,7 @@ func (i *milestone) weeksRendered(itemStart time.Time) int {
 	if i.finished.IsZero() {
 		return i.actualDuration(itemStart)
 	}
-	days := int(i.finished.Sub(itemStart).Hours() / 24)
+	days := daysBetween(civilDate(itemStart), civilDate(i.finished))
 	if days < 0 {
 		return 1
 	}

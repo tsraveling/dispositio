@@ -121,11 +121,14 @@ func milestoneStatusLine(item *milestone, ctx detailContext, width int) string {
 	// boundary.
 	if weekStart(ctx.itemStart).After(weekStart(now())) {
 		status := item.getTaskStatus()
-		left := dimStyle.Render(fmt.Sprintf("%d in %d weeks", status.total-status.done, item.duration))
-		center := dimStyle.Render(fmt.Sprintf("~%d/week", ceilDiv(len(item.tasks), item.duration)))
+		// Both halves pace the same work: tasks still open. Dividing the total
+		// instead would promise a rate that does not reach the count beside it.
+		remaining := status.total - status.done
+		left := dimStyle.Render(fmt.Sprintf("%d in %d weeks", remaining, item.duration))
+		center := dimStyle.Render(fmt.Sprintf("~%d/week", ceilDiv(remaining, item.duration)))
 		if hasBudget {
-			left = dimStyle.Render(fmt.Sprintf("%d in %.1f weeks", status.total-status.done, budget))
-			center = dimStyle.Render(fmt.Sprintf("~%.1f/week", float64(len(item.tasks))/budget))
+			left = dimStyle.Render(fmt.Sprintf("%d in %.1f weeks", remaining, budget))
+			center = dimStyle.Render(fmt.Sprintf("~%.1f/week", float64(remaining)/budget))
 		}
 		return threeColumn(left, center, vel, width)
 	}

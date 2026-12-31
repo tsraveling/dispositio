@@ -297,10 +297,11 @@ func (d *detailViewModel) startEditingNew() {
 	d.input.Focus()
 }
 
-// today's date when an item has just been checked, zero when unchecked.
+// today's date when an item has just been checked, zero when unchecked. A
+// date, not an instant: the file stores only the date.
 func stampFor(completed bool) time.Time {
 	if completed {
-		return now()
+		return civilDate(now())
 	}
 	return time.Time{}
 }
@@ -312,7 +313,7 @@ func (d *detailViewModel) applyConfirm() tea.Cmd {
 		return func() tea.Msg { return detailSaveMsg{} }
 	case confirmToggleCompletion:
 		if d.item.finished.IsZero() {
-			d.item.finished = now()
+			d.item.finished = civilDate(now())
 			return func() tea.Msg { return detailItemCompletedMsg{} }
 		}
 		d.item.finished = time.Time{}
@@ -320,10 +321,10 @@ func (d *detailViewModel) applyConfirm() tea.Cmd {
 	case confirmCompleteSubtasks:
 		t := &d.item.tasks[d.taskCursor]
 		t.completed = true
-		t.completedOn = now()
+		t.completedOn = stampFor(true)
 		for i := range t.subtasks {
 			if !t.subtasks[i].completed {
-				t.subtasks[i].completedOn = now()
+				t.subtasks[i].completedOn = stampFor(true)
 			}
 			t.subtasks[i].completed = true
 		}
@@ -784,19 +785,21 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 		if hasBudget {
 			planned = budget
 		}
-		endDate := ctx.itemStart.AddDate(0, 0, int(math.Round(planned*7))-1)
-		daysUntil := int(endDate.Sub(now()).Hours() / 24)
+		// A pace high enough to round a budget down to nothing would otherwise
+		// put the due date the day before the milestone starts.
+		endDate := ctx.itemStart.AddDate(0, 0, max(0, int(math.Round(planned*7))-1))
+		left := daysUntil(endDate)
 		endStyle := dimStyle
-		if endDate.Before(now()) {
+		if isPastDue(endDate) {
 			endStyle = warningStyle
 		}
 		itemStatus = endStyle.Render("Due: " + fmtFullDate(endDate))
 		if ctx.isCurrent {
-			dU := fmt.Sprintf("%dd", daysUntil)
-			if daysUntil == 0 {
+			dU := fmt.Sprintf("%dd", left)
+			if left == 0 {
 				dU = "Today"
-			} else if daysUntil < 0 {
-				dU = fmt.Sprintf("%d past", -daysUntil)
+			} else if left < 0 {
+				dU = fmt.Sprintf("%d past", -left)
 			}
 			itemStatus += dimStyle.Render(fmt.Sprintf(" (%s)", dU))
 			aw := item.actualWeeks(ctx.itemStart)
@@ -898,6 +901,12 @@ func getBody(item *milestone, dv *detailViewModel, width, height int, ctx detail
 	}
 
 	return strings.Join(display, "\n")
+}
+
+// true once the due date is behind us. Both sides are reduced to calendar
+// dates, so the day something falls due does not count as past.
+func isPastDue(endDate time.Time) bool {
+	return civilDate(now()).After(civilDate(endDate))
 }
 
 // the target row under the title: the date flush left, its status flush right.

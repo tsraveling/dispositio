@@ -220,3 +220,33 @@ func TestDateModalWeekdayTracksTheDate(t *testing.T) {
 		t.Error("weekday did not follow the day")
 	}
 }
+
+func TestNoModalTrapsTheInterrupt(t *testing.T) {
+	withWidth(t, 120)
+	defer stubNow(t, date(2026, time.July, 4))()
+
+	p := &project{startDate: date(2026, time.June, 1), items: []milestone{
+		{title: "A", duration: 1, target: date(2026, time.July, 4)},
+	}}
+
+	mods := map[string]modal{
+		"date":     newDateModal("T", date(2026, time.July, 4), true),
+		"settings": newSettingsModal(p),
+		"help":     newPlannerHelpModal(timelineWeeks),
+		"summary":  newTargetSummaryModal(p),
+	}
+	for name, m := range mods {
+		t.Run(name, func(t *testing.T) {
+			left, cmd := modalUpdate(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+			if left != nil {
+				t.Errorf("modal = %v, want nil", left)
+			}
+			if cmd == nil {
+				t.Fatal("cmd = nil, want tea.Quit")
+			}
+			if _, ok := cmd().(tea.QuitMsg); !ok {
+				t.Errorf("msg = %#v, want tea.QuitMsg", cmd())
+			}
+		})
+	}
+}

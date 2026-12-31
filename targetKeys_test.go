@@ -271,10 +271,21 @@ func TestPlannerHandlesDetailTargetMessages(t *testing.T) {
 func TestHelpModalsListTargetKeys(t *testing.T) {
 	for _, m := range []*helpModal{newPlannerHelpModal(timelineWeeks), newDetailHelpModal()} {
 		v := plain(m.View())
-		for _, want := range []string{"set milestone target", "target summary"} {
+		for _, want := range []string{"t / T", "set target / summary"} {
 			if !strings.Contains(v, want) {
 				t.Errorf("help is missing %q:\n%s", want, v)
 			}
 		}
+	}
+}
+
+func TestHelpModalsStillFitACommonTerminal(t *testing.T) {
+	// modalView crops the composite to cfg.wh without a word, taking the
+	// border, the title and the hint before it takes a row. The planner help
+	// has to stay inside the 24 rows a default terminal gives.
+	const common = 24
+	lines := len(strings.Split(newPlannerHelpModal(timelineWeeks).View(), "\n"))
+	if lines > common {
+		t.Errorf("the planner help renders %d lines, past a %d-row terminal", lines, common)
 	}
 }

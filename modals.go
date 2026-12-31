@@ -21,15 +21,21 @@ type modal interface {
 	Config() modalConfig
 }
 
-// routes an update to the active modal; returns nil modal on esc,
-// which closes any modal.
+// routes an update to the active modal; returns nil modal on esc, which
+// closes any modal. ctrl+c quits from inside one, so no modal can trap the
+// terminal's own interrupt.
 func modalUpdate(m modal, msg tea.Msg) (modal, tea.Cmd) {
 	if m == nil {
 		return nil, nil
 	}
 
-	if msg, ok := msg.(tea.KeyMsg); ok && msg.String() == "esc" {
-		return nil, nil
+	if msg, ok := msg.(tea.KeyMsg); ok {
+		switch msg.String() {
+		case "esc":
+			return nil, nil
+		case "ctrl+c":
+			return nil, tea.Quit
+		}
 	}
 
 	return m.Update(msg)
